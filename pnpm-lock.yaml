@@ -3873,7 +3873,7 @@ packages:
   '@nimiplatform/app-shell@file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz':
     resolution:
       {
-        integrity: sha512-lXrIQHNNsakX8YtG6nBEAmTNr3kEHdnaCcc/bfrOocaacb64Elrqe8vX92DhnvfA5q367jXOLsNmpl28z5ws0Q==,
+        integrity: sha512-Xfvx7XuywThva75AvfTDIHuf0/+F0IwE0DiwAy/Ufpq0xQNg/vEer3vE1nUsqlJ7Uw4KkqugiLd4+FGIXSntiw==,
         tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz,
       }
     version: 0.26.0
@@ -3892,7 +3892,7 @@ packages:
   '@nimiplatform/app-tools@file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz':
     resolution:
       {
-        integrity: sha512-g3umShifLcVHfC9HkZgVr+mecN98YuizltKqvrtLAFA+6xOLazK3WQxI4blTPliLtOg0JbfMqYX8N4ttjF4BZQ==,
+        integrity: sha512-0VQVawpfxmet1evzDMHMIo7iJsF1pg6Zxu5Q6ldmBge43rGxfgKNU6mIPW4nobDkIFm8oh2a2nbgsPLaBFBCGw==,
         tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz,
       }
     version: 0.17.0
@@ -3915,7 +3915,7 @@ packages:
   '@nimiplatform/sdk@file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz':
     resolution:
       {
-        integrity: sha512-Morg7SkF0IYTURH+IIj/zmcAcEEe1bEXwrnrevFUBDBWYP9ZYkOn8CYTeWXRfD5fCoEGn085yuYONweKXQxXUQ==,
+        integrity: sha512-xeMi9emBWb2ypl9RFyMwLMbIAPg+uED9BiryJpaU3qVMNkN1DfWJlNk2zmq5dNJbkT2jFYcI92t4/ZP0B4Va7g==,
         tarball: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz,
       }
     version: 0.26.0
