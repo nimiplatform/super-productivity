@@ -13,21 +13,19 @@ import type { AllModelConfig, AppDataComplete } from '../op-log/model/model-conf
 import type { CompleteBackup } from '../op-log/core/types/sync.types';
 import { guardNimiAction, isNimiConnectionRequiredResult } from './nimi-env';
 import {
-  classifyGuestImportPrompt,
   inspectRemoteNimiBackup,
   NIMI_JSON_OVERFLOW_BYTES,
   readBackupFromNimiPc,
   saveBackupToNimiPc,
-  type GuestImportPromptDecision,
   type NimiRemoteBackupMeta,
 } from './nimi-pc-sync.core';
 import { NimiSessionService } from './nimi-session.service';
 
-export interface LocalGuestWorkspaceStats {
+export interface LocalWorkspaceStats {
   readonly taskCount: number;
   readonly completedTaskCount: number;
   readonly projectCount: number;
-  readonly hasNonEmptyGuestData: boolean;
+  readonly hasLocalTasks: boolean;
 }
 
 export interface NimiSyncActionResult {
@@ -35,7 +33,6 @@ export interface NimiSyncActionResult {
   readonly connectionRequired?: boolean;
   readonly remoteFound?: boolean;
   readonly meta?: NimiRemoteBackupMeta | null;
-  readonly guestPrompt?: GuestImportPromptDecision;
   readonly message?: string;
 }
 
@@ -50,7 +47,7 @@ export class NimiPcSyncService {
   private readonly _router = inject(Router);
   private readonly _sessionService = inject(NimiSessionService);
 
-  async getLocalWorkspaceStats(): Promise<LocalGuestWorkspaceStats> {
+  async getLocalWorkspaceStats(): Promise<LocalWorkspaceStats> {
     const [tasks, projects] = await Promise.all([
       firstValueFrom(this._store.select(selectAllTasks)),
       firstValueFrom(this._store.select(selectUnarchivedProjects)),
@@ -60,18 +57,21 @@ export class NimiPcSyncService {
       taskCount: tasks.length,
       completedTaskCount,
       projectCount: projects.length,
-      hasNonEmptyGuestData: tasks.length > 0,
+      hasLocalTasks: tasks.length > 0,
     };
   }
 
   /**
-   * Explicitly connects/checks Nimi PC storage when triggered by the user.
+   * Checks Nimi PC backup metadata on demand (or silently when already connected).
    * Never mutates local IndexedDB or remote Nimi PC storage automatically.
    */
-  async checkRemoteBackup(): Promise<NimiSyncActionResult> {
+  async checkRemoteBackup(options?: {
+    readonly silent?: boolean;
+  }): Promise<NimiSyncActionResult> {
     const guard = await guardNimiAction({
       feature: 'Nimi PC Sync',
       action: 'storage',
+      ...(options?.silent !== undefined ? { silent: options.silent } : {}),
     });
     if (!guard.ok) {
       if (isNimiConnectionRequiredResult(guard)) {
@@ -85,19 +85,10 @@ export class NimiPcSyncService {
       this._sessionService.remoteBackupChecked.set(true);
       this._sessionService.remoteBackupMeta.set(inspected.found ? inspected : null);
 
-      const localStats = await this.getLocalWorkspaceStats();
-      const viewKey = guard.scope.viewKey;
-      const guestPrompt = classifyGuestImportPrompt({
-        hasNonEmptyGuestData: localStats.hasNonEmptyGuestData,
-        alreadyPromptedForView: this._sessionService.hasPromptedGuestImport(viewKey),
-        remoteFound: inspected.found,
-      });
-
       return {
         ok: true,
         remoteFound: inspected.found,
         meta: inspected.found ? inspected : null,
-        guestPrompt,
       };
     } catch (error) {
       const msg =
@@ -134,7 +125,6 @@ export class NimiPcSyncService {
         },
       );
 
-      this._sessionService.markGuestImportPrompted(guard.scope.viewKey);
       this._sessionService.remoteBackupChecked.set(true);
       this._sessionService.remoteBackupMeta.set(savedMeta);
       this._sessionService.lastConfirmedSyncAt.set(savedMeta.savedAt);
@@ -187,7 +177,7 @@ export class NimiPcSyncService {
           ok: true,
           remoteFound: false,
           meta: null,
-          message: 'No backup found on your connected Nimi PC yet.',
+          message: 'No backup found on your Nimi PC yet.',
         };
       }
 
@@ -199,7 +189,6 @@ export class NimiPcSyncService {
       );
       this._localDraftService.deleteAllDrafts();
 
-      this._sessionService.markGuestImportPrompted(guard.scope.viewKey);
       this._sessionService.remoteBackupChecked.set(true);
       this._sessionService.remoteBackupMeta.set(remote.meta);
       this._sessionService.lastConfirmedSyncAt.set(new Date().toISOString());
@@ -226,13 +215,6 @@ export class NimiPcSyncService {
         isSkipTranslate: true,
       });
       return { ok: false, message: msg };
-    }
-  }
-
-  dismissGuestImportPrompt(): void {
-    const viewKey = this._sessionService.state().viewKey;
-    if (viewKey) {
-      this._sessionService.markGuestImportPrompted(viewKey);
     }
   }
 }

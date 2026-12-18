@@ -2,10 +2,13 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  isNimiSlotReady,
   NIMI_CONNECTION_REQUIRED_REASON_CODE,
   type NimiAppScope,
   type NimiShellElement,
+  type NimiShellSlotState,
 } from '@nimiplatform/app-shell';
+import { isNimiStorageNotFoundError } from '@nimiplatform/sdk/app';
 import type { NimiJsonValue } from '@nimiplatform/sdk/contracts';
 import {
   buildDailyTimeboxMessages,
@@ -17,11 +20,10 @@ import {
   streamCoachTurn,
   type CoachTaskSnapshot,
 } from '../../src/app/nimi/nimi-ai-coach.core';
+import { isNimiSlotConfigured } from '../../src/app/nimi/nimi-env';
 import {
-  classifyGuestImportPrompt,
   computePrefixedSha256,
   inspectRemoteNimiBackup,
-  isNotFoundError,
   NIMI_BACKUP_ASSET_PATH,
   NIMI_BACKUP_JSON_PATH,
   normalizeNimiJsonValue,
@@ -29,17 +31,24 @@ import {
   saveBackupToNimiPc,
   type NimiPcStorageSurface,
 } from '../../src/app/nimi/nimi-pc-sync.core';
-import { NimiSessionController } from '../../src/app/nimi/nimi-session-controller';
+import {
+  NimiSessionController,
+  shouldClearNimiAuthCachesOnScopeClear,
+} from '../../src/app/nimi/nimi-session-controller';
 
-function createFakeShell(initialScope: NimiAppScope | null = null): {
+const createFakeShell = (
+  initialScope: NimiAppScope | null = null,
+): {
   shell: NimiShellElement;
   setScope: (scope: NimiAppScope | null) => void;
+  setSlotState: (slotId: string, state: NimiShellSlotState | null) => void;
   dispatch: (name: string, detail?: unknown) => void;
   openCenter: ReturnType<typeof vi.fn>;
   requireRuntime: ReturnType<typeof vi.fn>;
-} {
+} => {
   const target = new EventTarget();
   let currentScope = initialScope;
+  const slots = new Map<string, NimiShellSlotState>();
   const openCenter = vi.fn();
   const requireRuntime = vi.fn();
 
@@ -47,6 +56,7 @@ function createFakeShell(initialScope: NimiAppScope | null = null): {
     get scope() {
       return currentScope;
     },
+    getSlotState: (slotId: string) => slots.get(slotId) ?? null,
     openCenter,
     requireRuntime,
     addEventListener: target.addEventListener.bind(target),
@@ -56,21 +66,30 @@ function createFakeShell(initialScope: NimiAppScope | null = null): {
 
   return {
     shell,
-    setScope(scope) {
+    setScope: (scope) => {
       currentScope = scope;
     },
-    dispatch(name, detail) {
+    setSlotState: (slotId, state) => {
+      if (state === null) {
+        slots.delete(slotId);
+      } else {
+        slots.set(slotId, state);
+      }
+    },
+    dispatch: (name, detail) => {
       target.dispatchEvent(new CustomEvent(name, { detail }));
     },
     openCenter,
     requireRuntime,
   };
-}
+};
 
-function createFakeScope(viewKey = 'view-1'): {
+const createFakeScope = (
+  viewKey = 'view-1',
+): {
   scope: NimiAppScope;
   abortController: AbortController;
-} {
+} => {
   const abortController = new AbortController();
   const scope = {
     viewKey,
@@ -79,22 +98,22 @@ function createFakeScope(viewKey = 'view-1'): {
     client: {} as NimiAppScope['client'],
   } as NimiAppScope;
   return { scope, abortController };
-}
+};
 
-function createMemoryStorage(): {
+const createMemoryStorage = (): {
   surface: NimiPcStorageSurface;
   jsonDocs: Map<string, NimiJsonValue>;
   assets: Map<string, { bytes: Uint8Array; sha256: string; mediaType?: string }>;
   writeJsonSpy: ReturnType<typeof vi.fn>;
   assetWriteSpy: ReturnType<typeof vi.fn>;
-} {
+} => {
   const jsonDocs = new Map<string, NimiJsonValue>();
   const assets = new Map<
     string,
     { bytes: Uint8Array; sha256: string; mediaType?: string }
   >();
 
-  const makeNotFound = () => ({
+  const makeNotFound = (): { name: string; code: string; message: string } => ({
     name: 'BridgeError',
     code: 'not-found',
     message: 'not-found',
@@ -208,7 +227,7 @@ function createMemoryStorage(): {
   };
 
   return { surface, jsonDocs, assets, writeJsonSpy, assetWriteSpy };
-}
+};
 
 describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
   it('opens immediately in guest mode without calling requireRuntime or openCenter', async () => {
@@ -231,7 +250,99 @@ describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
     controller.dispose();
   });
 
-  it('aborts active work and clears authenticated caches on scope clear, account switch, and revocation', async () => {
+  it('preserves user state and cached metadata on transient disconnect while aborting active streams', async () => {
+    const first = createFakeScope('account-a');
+    const fake = createFakeShell(first.scope);
+    const onClearAuthCaches = vi.fn();
+    const abortSpy = vi.fn();
+
+    const controller = new NimiSessionController({
+      getShell: () => fake.shell,
+      waitForShell: async () => fake.shell,
+      onClearAuthCaches,
+    });
+    controller.registerAbortHandler(abortSpy);
+    await controller.initPassive();
+
+    expect(controller.state.connected).toBe(true);
+    expect(controller.state.viewKey).toBe('account-a');
+
+    // Transient disconnect via nimi:scope-change -> MUST abort active AI streams
+    // but MUST NOT clear caches or reset user workspace state.
+    fake.setScope(null);
+    fake.dispatch('nimi:scope-change', {
+      scope: null,
+      viewKey: 'account-a',
+      retained: true,
+      reason: 'transient-disconnect',
+    });
+    expect(abortSpy).toHaveBeenCalledWith('transient-disconnect');
+    expect(onClearAuthCaches).not.toHaveBeenCalled();
+    expect(controller.state.connected).toBe(false);
+    expect(controller.state.viewKey).toBe('account-a');
+
+    // Transient nimi:disconnected with retained: true -> also preserves caches
+    fake.dispatch('nimi:disconnected', { manual: false, retained: true });
+    expect(onClearAuthCaches).not.toHaveBeenCalled();
+    expect(controller.state.viewKey).toBe('account-a');
+
+    // Reconnect same account -> seamless recovery with zero cache wipes
+    fake.setScope(first.scope);
+    fake.dispatch('nimi:scope-change', {
+      scope: first.scope,
+      viewKey: 'account-a',
+      retained: true,
+      reason: 'connected',
+    });
+    expect(controller.state.connected).toBe(true);
+    expect(onClearAuthCaches).not.toHaveBeenCalled();
+
+    // Missing retained/reason defaults safe (does not clear caches)
+    fake.setScope(null);
+    fake.dispatch('nimi:scope-change', { scope: null, viewKey: null });
+    expect(abortSpy).toHaveBeenCalledTimes(3);
+    expect(onClearAuthCaches).not.toHaveBeenCalled();
+
+    // Subsequent explicit sign-out DOES clear private Nimi PC backup metadata caches
+    fake.dispatch('nimi:scope-change', {
+      scope: null,
+      viewKey: null,
+      retained: false,
+      reason: 'signed-out',
+    });
+    expect(onClearAuthCaches).toHaveBeenCalledTimes(1);
+    expect(controller.state.viewKey).toBeNull();
+
+    expect(
+      shouldClearNimiAuthCachesOnScopeClear({
+        retained: true,
+        reason: 'transient-disconnect',
+      }),
+    ).toBe(false);
+    expect(shouldClearNimiAuthCachesOnScopeClear({})).toBe(false);
+    expect(
+      shouldClearNimiAuthCachesOnScopeClear({
+        retained: false,
+        reason: 'signed-out',
+      }),
+    ).toBe(true);
+    expect(
+      shouldClearNimiAuthCachesOnScopeClear({
+        retained: false,
+        reason: 'revoked',
+      }),
+    ).toBe(true);
+    expect(
+      shouldClearNimiAuthCachesOnScopeClear({
+        retained: false,
+        reason: 'manual-disconnect',
+      }),
+    ).toBe(true);
+
+    controller.dispose();
+  });
+
+  it('aborts active work and clears private Nimi PC caches on account switch, explicit sign-out, manual disconnect, and revocation', async () => {
     const first = createFakeScope('account-a');
     const second = createFakeScope('account-b');
     const fake = createFakeShell(first.scope);
@@ -249,28 +360,99 @@ describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
     expect(controller.state.connected).toBe(true);
     expect(controller.state.viewKey).toBe('account-a');
 
-    // Switch account -> must abort active AI calls and clear cached remote state
+    // Switch account -> must abort active AI calls and clear cached remote metadata
     fake.setScope(second.scope);
-    fake.dispatch('nimi:scope-change', { scope: second.scope, viewKey: 'account-b' });
+    fake.dispatch('nimi:scope-change', {
+      scope: second.scope,
+      viewKey: 'account-b',
+      retained: false,
+      reason: 'session-changed',
+    });
     expect(abortSpy).toHaveBeenCalledWith('account-switched');
     expect(onClearAuthCaches).toHaveBeenCalledTimes(1);
     expect(controller.state.viewKey).toBe('account-b');
 
-    // Sign-out (scope: null) -> must abort and clear caches
+    // Explicit sign-out (retained: false, reason: 'signed-out') -> abort and clear caches
     fake.setScope(null);
-    fake.dispatch('nimi:scope-change', { scope: null, viewKey: null });
-    expect(abortSpy).toHaveBeenCalledWith('scope-cleared');
+    fake.dispatch('nimi:scope-change', {
+      scope: null,
+      viewKey: null,
+      retained: false,
+      reason: 'signed-out',
+    });
+    expect(abortSpy).toHaveBeenCalledWith('signed-out');
     expect(onClearAuthCaches).toHaveBeenCalledTimes(2);
     expect(controller.state.connected).toBe(false);
+    expect(controller.state.viewKey).toBeNull();
 
-    // Revocation -> must abort, clear caches, and record reason
+    // Manual disconnect -> abort and clear caches
     fake.setScope(second.scope);
-    fake.dispatch('nimi:scope-change', { scope: second.scope, viewKey: 'account-b' });
-    fake.dispatch('nimi:revoked', { reasonCode: 'ACCESS_REVOKED' });
-    expect(abortSpy).toHaveBeenCalledWith('ACCESS_REVOKED');
+    fake.dispatch('nimi:scope-change', {
+      scope: second.scope,
+      viewKey: 'account-b',
+      retained: false,
+      reason: 'connected',
+    });
+    fake.dispatch('nimi:disconnected', { manual: true, retained: false });
+    expect(abortSpy).toHaveBeenCalledWith('manual-disconnect');
     expect(onClearAuthCaches).toHaveBeenCalledTimes(3);
     expect(controller.state.connected).toBe(false);
+
+    // Revocation -> abort, clear caches, and record reason
+    fake.setScope(second.scope);
+    fake.dispatch('nimi:scope-change', {
+      scope: second.scope,
+      viewKey: 'account-b',
+      retained: false,
+      reason: 'connected',
+    });
+    fake.dispatch('nimi:revoked', { reasonCode: 'ACCESS_REVOKED' });
+    expect(abortSpy).toHaveBeenCalledWith('ACCESS_REVOKED');
+    expect(onClearAuthCaches).toHaveBeenCalledTimes(4);
+    expect(controller.state.connected).toBe(false);
     expect(controller.state.revokedReason).toBe('ACCESS_REVOKED');
+
+    controller.dispose();
+  });
+
+  it('tracks coach slot readiness via official isNimiSlotReady helper', async () => {
+    const first = createFakeScope('account-a');
+    const fake = createFakeShell(first.scope);
+    const unconfiguredSlot: NimiShellSlotState = {
+      slotId: 'coach',
+      capabilityContract: 'text.generate',
+      label: 'AI Productivity Coach',
+      modelName: '',
+      source: 'unset',
+      posture: 'unset',
+      ready: false,
+    };
+    const configuredSlot: NimiShellSlotState = {
+      slotId: 'coach',
+      capabilityContract: 'text.generate',
+      label: 'AI Productivity Coach',
+      modelName: 'qwen3-8b',
+      source: 'local',
+      posture: 'local-configured',
+      ready: true,
+    };
+    fake.setSlotState('coach', unconfiguredSlot);
+
+    const controller = new NimiSessionController({
+      getShell: () => fake.shell,
+      waitForShell: async () => fake.shell,
+    });
+    await controller.initPassive();
+
+    expect(isNimiSlotReady(unconfiguredSlot)).toBe(false);
+    expect(isNimiSlotReady(configuredSlot)).toBe(true);
+    expect(isNimiSlotConfigured('coach', fake.shell)).toBe(false);
+    expect(controller.state.coachSlotReady).toBe(false);
+
+    fake.setSlotState('coach', configuredSlot);
+    fake.dispatch('nimi:slot-change', { slotId: 'coach', slot: configuredSlot });
+    expect(isNimiSlotConfigured('coach', fake.shell)).toBe(true);
+    expect(controller.state.coachSlotReady).toBe(true);
 
     controller.dispose();
   });
@@ -490,15 +672,20 @@ describe('Nimi AI Productivity Coach (`coach` slot)', () => {
 });
 
 describe('Nimi PC Storage (`super-productivity/v1/backup.json` + >200 KiB overflow)', () => {
-  it('recognizes live Runtime BridgeError hyphenated not-found with no status property', async () => {
+  it('recognizes storage not-found errors via official SDK isNimiStorageNotFoundError', async () => {
     const liveError = {
       name: 'BridgeError',
       code: 'not-found',
       message: 'not-found',
     };
-    expect(isNotFoundError(liveError)).toBe(true);
-    expect(isNotFoundError({ status: 404 })).toBe(true);
-    expect(isNotFoundError({ code: 'PERMISSION_DENIED', message: 'denied' })).toBe(false);
+    expect(isNimiStorageNotFoundError(liveError)).toBe(true);
+    expect(
+      isNimiStorageNotFoundError({ reasonCode: 'APP_STORAGE_ENTRY_NOT_FOUND' }),
+    ).toBe(true);
+    expect(isNimiStorageNotFoundError({ grpcCode: 5 })).toBe(true);
+    expect(
+      isNimiStorageNotFoundError({ code: 'PERMISSION_DENIED', message: 'denied' }),
+    ).toBe(false);
 
     const mem = createMemoryStorage();
     const inspected = await inspectRemoteNimiBackup(mem.surface);
@@ -562,10 +749,10 @@ describe('Nimi PC Storage (`super-productivity/v1/backup.json` + >200 KiB overfl
       crossModelVersion: 4.5,
       data: {
         task: {
-          ids: ['big-task'],
+          ids: ['bigTask'],
           entities: {
-            'big-task': {
-              id: 'big-task',
+            bigTask: {
+              id: 'bigTask',
               title: 'Large workspace',
               isDone: false,
               notes: bigNotes,
@@ -593,7 +780,7 @@ describe('Nimi PC Storage (`super-productivity/v1/backup.json` + >200 KiB overfl
       expect(loaded.meta.storageMode).toBe('asset-overflow');
       const task = (
         loaded.backup['data'] as { task: { entities: Record<string, { notes: string }> } }
-      ).task.entities['big-task'];
+      ).task.entities['bigTask'];
       expect(task.notes.length).toBe(230 * 1024);
     }
 
@@ -605,42 +792,71 @@ describe('Nimi PC Storage (`super-productivity/v1/backup.json` + >200 KiB overfl
     );
   });
 
-  it('classifies one-time guest import prompts accurately', () => {
-    expect(
-      classifyGuestImportPrompt({
-        hasNonEmptyGuestData: false,
-        alreadyPromptedForView: false,
-        remoteFound: true,
-      }),
-    ).toBe('none');
-    expect(
-      classifyGuestImportPrompt({
-        hasNonEmptyGuestData: true,
-        alreadyPromptedForView: true,
-        remoteFound: true,
-      }),
-    ).toBe('none');
-    expect(
-      classifyGuestImportPrompt({
-        hasNonEmptyGuestData: true,
-        alreadyPromptedForView: false,
-        remoteFound: false,
-      }),
-    ).toBe('prompt-first-upload');
-    expect(
-      classifyGuestImportPrompt({
-        hasNonEmptyGuestData: true,
-        alreadyPromptedForView: false,
-        remoteFound: true,
-      }),
-    ).toBe('prompt-conflict-choice');
-  });
+  it('keeps UI non-intrusive: empty sibling <nimi-shell>, no status banners, no forced guest-import modals, and pill only in AI dialog', () => {
+    const indexHtml = readFileSync(
+      path.resolve(process.cwd(), 'src', 'index.html'),
+      'utf8',
+    );
+    const shellMatches = indexHtml.match(/<nimi-shell\b[\s\S]*?<\/nimi-shell>/gu) ?? [];
+    expect(shellMatches.length).toBe(1);
+    expect(shellMatches[0]).toMatch(/^<nimi-shell\b[^>]*><\/nimi-shell>$/u);
+    expect(indexHtml).toContain('app-id="io.github.nimiplatform.super-productivity"');
+    expect(indexHtml).toContain('access-mode="guest-preview"');
 
-  it('mounts exactly one static <nimi-shell> in src/index.html', () => {
-    const html = readFileSync(path.resolve(process.cwd(), 'src', 'index.html'), 'utf8');
-    const matches = html.match(/<nimi-shell\b/gu) ?? [];
-    expect(matches.length).toBe(1);
-    expect(html).toContain('app-id="io.github.nimiplatform.super-productivity"');
-    expect(html).toContain('access-mode="guest-preview"');
+    const headerHtml = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'src',
+        'app',
+        'core-ui',
+        'main-header',
+        'main-header.component.html',
+      ),
+      'utf8',
+    );
+    expect(headerHtml).not.toContain('<nimi-model-pill');
+
+    const coachHtml = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'src',
+        'app',
+        'nimi',
+        'dialog-nimi-coach',
+        'dialog-nimi-coach.component.html',
+      ),
+      'utf8',
+    );
+    expect(coachHtml).toContain('<nimi-model-pill slot-id="coach"></nimi-model-pill>');
+
+    const syncHtml = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'src',
+        'app',
+        'nimi',
+        'dialog-nimi-pc-sync',
+        'dialog-nimi-pc-sync.component.html',
+      ),
+      'utf8',
+    );
+    const syncTs = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'src',
+        'app',
+        'nimi',
+        'dialog-nimi-pc-sync',
+        'dialog-nimi-pc-sync.component.ts',
+      ),
+      'utf8',
+    );
+    for (const content of [syncHtml, syncTs, coachHtml]) {
+      expect(content).not.toMatch(/Connected to Nimi/i);
+      expect(content).not.toMatch(/Guest Preview/i);
+      expect(content).not.toMatch(/Not connected to Nimi/i);
+      expect(content).not.toMatch(/Import Local Guest Tasks/i);
+      expect(content).not.toMatch(/openCenter\s*\(/);
+    }
   });
 });

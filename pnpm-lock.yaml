@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@nimiplatform/sdk': file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
   '@nimiplatform/app-shell': file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
   '@nimiplatform/app-tools': file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz
   app-builder-lib>minimatch: 10.2.5
@@ -38,8 +39,8 @@ importers:
         specifier: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
         version: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz(@capacitor/app@8.1.2(@capacitor/core@8.7.1))(@capacitor/browser@8.0.5(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)
       '@nimiplatform/sdk':
-        specifier: ^0.26.0
-        version: 0.26.0
+        specifier: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
+        version: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
       '@noble/ciphers':
         specifier: ^2.4.0
         version: 2.5.0
@@ -3872,7 +3873,7 @@ packages:
   '@nimiplatform/app-shell@file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz':
     resolution:
       {
-        integrity: sha512-IOEhEEjbeT3kwW47SmJtTewtRlJ+cG7HpGn9yTueELhqbEaj2nP5f9ByU6cFhF9a63AP1FDEFqpoqMtPybSTzw==,
+        integrity: sha512-lXrIQHNNsakX8YtG6nBEAmTNr3kEHdnaCcc/bfrOocaacb64Elrqe8vX92DhnvfA5q367jXOLsNmpl28z5ws0Q==,
         tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz,
       }
     version: 0.26.0
@@ -3891,7 +3892,7 @@ packages:
   '@nimiplatform/app-tools@file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz':
     resolution:
       {
-        integrity: sha512-dqHk8GQr/9WMxE1oP4nmhhuSt7b8daZprazgjV0iOq1Jh9WpoLBl6Xvd/nqqwubStqakAKB3G6zkWJNs1fIHZw==,
+        integrity: sha512-g3umShifLcVHfC9HkZgVr+mecN98YuizltKqvrtLAFA+6xOLazK3WQxI4blTPliLtOg0JbfMqYX8N4ttjF4BZQ==,
         tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz,
       }
     version: 0.17.0
@@ -3911,11 +3912,13 @@ packages:
     engines: { node: '>=24.0.0', pnpm: '>=10.0.0' }
     hasBin: true
 
-  '@nimiplatform/sdk@0.26.0':
+  '@nimiplatform/sdk@file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz':
     resolution:
       {
-        integrity: sha512-Hmy/rRDmF0tj25SG815sWMAiKGsCr721vhQ49GPX4CoI/TtQPH5lXK5SDgGNof1WHkTyTbiDyDgXs1649xCiNw==,
+        integrity: sha512-Morg7SkF0IYTURH+IIj/zmcAcEEe1bEXwrnrevFUBDBWYP9ZYkOn8CYTeWXRfD5fCoEGn085yuYONweKXQxXUQ==,
+        tarball: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz,
       }
+    version: 0.26.0
     peerDependencies:
       '@grpc/grpc-js': ^1.14.4
     peerDependenciesMeta:
@@ -16112,7 +16115,7 @@ snapshots:
 
   '@nimiplatform/app-shell@file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz(@capacitor/app@8.1.2(@capacitor/core@8.7.1))(@capacitor/browser@8.0.5(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)':
     dependencies:
-      '@nimiplatform/sdk': 0.26.0
+      '@nimiplatform/sdk': file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
     optionalDependencies:
       '@capacitor/app': 8.1.2(@capacitor/core@8.7.1)
       '@capacitor/browser': 8.0.5(@capacitor/core@8.7.1)
@@ -16135,7 +16138,7 @@ snapshots:
       typescript: 5.9.3
       yaml: 2.9.1
 
-  '@nimiplatform/sdk@0.26.0':
+  '@nimiplatform/sdk@file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz':
     dependencies:
       '@protobuf-ts/runtime': 2.11.1
 

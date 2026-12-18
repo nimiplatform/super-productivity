@@ -15,11 +15,7 @@ import {
 } from '@angular/material/dialog';
 import { MatIcon } from '@angular/material/icon';
 import { MatProgressBar } from '@angular/material/progress-bar';
-import type { GuestImportPromptDecision } from '../nimi-pc-sync.core';
-import {
-  NimiPcSyncService,
-  type LocalGuestWorkspaceStats,
-} from '../nimi-pc-sync.service';
+import { NimiPcSyncService, type LocalWorkspaceStats } from '../nimi-pc-sync.service';
 import { NimiSessionService } from '../nimi-session.service';
 
 @Component({
@@ -47,11 +43,10 @@ export class DialogNimiPcSyncComponent implements OnInit {
   readonly remoteChecked = this._sessionService.remoteBackupChecked;
   readonly lastConfirmedSyncAt = this._sessionService.lastConfirmedSyncAt;
 
-  readonly localStats = signal<LocalGuestWorkspaceStats | null>(null);
+  readonly localStats = signal<LocalWorkspaceStats | null>(null);
   readonly busy = signal(false);
   readonly statusMessage = signal<string | null>(null);
   readonly errorMessage = signal<string | null>(null);
-  readonly guestPrompt = signal<GuestImportPromptDecision>('none');
   readonly confirmRestorePending = signal(false);
 
   readonly formattedRemoteSize = computed(() => {
@@ -62,10 +57,10 @@ export class DialogNimiPcSyncComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     await this.refreshLocalStats();
-    // If the user is ALREADY passively connected, inspect remote metadata silently
-    // so the dialog shows accurate remote state immediately without forcing login.
+    // If a passive session is already active, silently inspect remote metadata
+    // without opening Nimi Center or prompting the user.
     if (this.sessionState().connected && !this.remoteChecked()) {
-      await this.checkRemoteBackup();
+      await this.checkRemoteBackup({ silent: true });
     }
   }
 
@@ -73,26 +68,31 @@ export class DialogNimiPcSyncComponent implements OnInit {
     this.localStats.set(await this._syncService.getLocalWorkspaceStats());
   }
 
-  async checkRemoteBackup(): Promise<void> {
+  async checkRemoteBackup(options?: { readonly silent?: boolean }): Promise<void> {
     this.errorMessage.set(null);
-    this.statusMessage.set(null);
+    if (!options?.silent) {
+      this.statusMessage.set(null);
+    }
     this.confirmRestorePending.set(false);
     this.busy.set(true);
     try {
-      const res = await this._syncService.checkRemoteBackup();
+      const res = await this._syncService.checkRemoteBackup(options);
       if (res.connectionRequired) {
         return;
       }
       if (!res.ok) {
-        this.errorMessage.set(res.message ?? 'Could not check Nimi PC backup.');
+        if (!options?.silent) {
+          this.errorMessage.set(res.message ?? 'Could not check Nimi PC backup.');
+        }
         return;
       }
-      this.guestPrompt.set(res.guestPrompt ?? 'none');
-      this.statusMessage.set(
-        res.remoteFound
-          ? 'Connected to Nimi PC backup metadata.'
-          : 'Connected to Nimi PC. No Super Productivity backup has been saved yet.',
-      );
+      if (!options?.silent) {
+        this.statusMessage.set(
+          res.remoteFound
+            ? 'Nimi PC backup metadata refreshed.'
+            : 'No Super Productivity backup has been saved to Nimi PC yet.',
+        );
+      }
     } finally {
       this.busy.set(false);
     }
@@ -112,9 +112,8 @@ export class DialogNimiPcSyncComponent implements OnInit {
         this.errorMessage.set(res.message ?? 'Save to Nimi PC failed.');
         return;
       }
-      this.guestPrompt.set('none');
       this.statusMessage.set(
-        `Confirmed backup saved to Nimi PC (${res.meta?.storageMode === 'asset-overflow' ? 'asset overflow >200 KiB' : 'inline JSON'}).`,
+        `Backup saved to Nimi PC (${res.meta?.storageMode === 'asset-overflow' ? 'asset overflow >200 KiB' : 'inline JSON'}).`,
       );
       await this.refreshLocalStats();
     } finally {
@@ -124,7 +123,7 @@ export class DialogNimiPcSyncComponent implements OnInit {
 
   requestRestoreFromNimiPc(): void {
     const local = this.localStats();
-    if (local?.hasNonEmptyGuestData && !this.confirmRestorePending()) {
+    if (local?.hasLocalTasks && !this.confirmRestorePending()) {
       this.confirmRestorePending.set(true);
       return;
     }
@@ -145,7 +144,6 @@ export class DialogNimiPcSyncComponent implements OnInit {
         this.errorMessage.set(res.message ?? 'Restore from Nimi PC failed.');
         return;
       }
-      this.guestPrompt.set('none');
       this.statusMessage.set(
         res.remoteFound
           ? 'Restored complete Super Productivity backup from Nimi PC.'
@@ -155,13 +153,5 @@ export class DialogNimiPcSyncComponent implements OnInit {
     } finally {
       this.busy.set(false);
     }
-  }
-
-  dismissGuestPrompt(): void {
-    this._syncService.dismissGuestImportPrompt();
-    this.guestPrompt.set('none');
-    this.statusMessage.set(
-      'Kept local Guest IndexedDB data isolated. No sync performed.',
-    );
   }
 }

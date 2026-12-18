@@ -1,5 +1,8 @@
 import type { NimiAppScope } from '@nimiplatform/app-shell';
-import type { NimiLocalAppAssetsClient } from '@nimiplatform/sdk/app';
+import {
+  isNimiStorageNotFoundError,
+  type NimiLocalAppAssetsClient,
+} from '@nimiplatform/sdk/app';
 import type { NimiJsonValue } from '@nimiplatform/sdk/contracts';
 
 export const NIMI_BACKUP_JSON_PATH = 'super-productivity/v1/backup.json' as const;
@@ -62,61 +65,15 @@ export type NimiReadRemoteBackupResult =
       readonly backup: Record<string, unknown>;
     };
 
-export type GuestImportPromptDecision =
-  'none' | 'prompt-first-upload' | 'prompt-conflict-choice';
-
 /**
  * Normalizes arbitrary JS values into strict JSON-safe `NimiJsonValue`
  * (stripping `undefined` properties, Dates, and non-plain prototypes) before
  * calling `scope.client.storage.writeJson(...)`.
  */
-export function normalizeNimiJsonValue<T>(value: T): NimiJsonValue {
-  return JSON.parse(JSON.stringify(value)) as NimiJsonValue;
-}
+export const normalizeNimiJsonValue = <T>(value: T): NimiJsonValue =>
+  JSON.parse(JSON.stringify(value)) as NimiJsonValue;
 
-/**
- * Matches live Nimi Runtime `BridgeError` (`{ name: 'BridgeError', code: 'not-found', message: 'not-found' }`)
- * as well as HTTP 404 / ENOENT / underscored variants.
- */
-export function isNotFoundError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
-    if (typeof error === 'string') {
-      const lower = error.toLowerCase();
-      return (
-        lower.includes('not-found') ||
-        lower.includes('not_found') ||
-        lower.includes('not found') ||
-        lower.includes('enoent')
-      );
-    }
-    return false;
-  }
-  const record = error as {
-    status?: unknown;
-    statusCode?: unknown;
-    code?: unknown;
-    reasonCode?: unknown;
-    message?: unknown;
-    name?: unknown;
-  };
-  if (record.status === 404 || record.statusCode === 404) {
-    return true;
-  }
-  const combined = [record.code, record.reasonCode, record.message]
-    .filter((part): part is string => typeof part === 'string' && part.length > 0)
-    .join(' ')
-    .toLowerCase();
-
-  return (
-    combined.includes('not-found') ||
-    combined.includes('not_found') ||
-    combined.includes('not found') ||
-    combined.includes('enoent') ||
-    combined.includes('no such file')
-  );
-}
-
-export async function computePrefixedSha256(bytes: Uint8Array): Promise<string> {
+export const computePrefixedSha256 = async (bytes: Uint8Array): Promise<string> => {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
@@ -124,12 +81,12 @@ export async function computePrefixedSha256(bytes: Uint8Array): Promise<string> 
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
   return `sha256:${hex}`;
-}
+};
 
-export function summarizeSuperProductivityBackup(
+export const summarizeSuperProductivityBackup = (
   backup: Record<string, unknown>,
   appVersion = '20.3.2',
-): NimiBackupSummary {
+): NimiBackupSummary => {
   const data =
     backup && typeof backup.data === 'object' && backup.data !== null
       ? (backup.data as Record<string, unknown>)
@@ -157,34 +114,21 @@ export function summarizeSuperProductivityBackup(
     tagCount: Array.isArray(tagState?.ids) ? tagState.ids.length : 0,
     appVersion,
   };
-}
+};
 
-export function classifyGuestImportPrompt(params: {
-  readonly hasNonEmptyGuestData: boolean;
-  readonly alreadyPromptedForView: boolean;
-  readonly remoteFound: boolean;
-}): GuestImportPromptDecision {
-  if (!params.hasNonEmptyGuestData || params.alreadyPromptedForView) {
-    return 'none';
-  }
-  return params.remoteFound ? 'prompt-conflict-choice' : 'prompt-first-upload';
-}
+const asChunkedStream = (bytes: Uint8Array): AsyncIterable<Uint8Array> => ({
+  async *[Symbol.asyncIterator]() {
+    for (let offset = 0; offset < bytes.byteLength; offset += ASSET_WRITE_CHUNK_BYTES) {
+      const end = Math.min(bytes.byteLength, offset + ASSET_WRITE_CHUNK_BYTES);
+      yield bytes.subarray(offset, end);
+    }
+  },
+});
 
-function asChunkedStream(bytes: Uint8Array): AsyncIterable<Uint8Array> {
-  return {
-    async *[Symbol.asyncIterator]() {
-      for (let offset = 0; offset < bytes.byteLength; offset += ASSET_WRITE_CHUNK_BYTES) {
-        const end = Math.min(bytes.byteLength, offset + ASSET_WRITE_CHUNK_BYTES);
-        yield bytes.subarray(offset, end);
-      }
-    },
-  };
-}
-
-async function readAssetUtf8(
+const readAssetUtf8 = async (
   assets: Pick<NimiLocalAppAssetsClient, 'read'>,
   relativePath: string,
-): Promise<Uint8Array> {
+): Promise<Uint8Array> => {
   const result = await assets.read({ relativePath });
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -199,9 +143,9 @@ async function readAssetUtf8(
     offset += chunk.byteLength;
   }
   return merged;
-}
+};
 
-function parseEnvelope(raw: unknown): NimiBackupEnvelope {
+const parseEnvelope = (raw: unknown): NimiBackupEnvelope => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Invalid Nimi PC backup document.');
   }
@@ -213,16 +157,16 @@ function parseEnvelope(raw: unknown): NimiBackupEnvelope {
     throw new Error('Unsupported Nimi PC backup storage mode.');
   }
   return candidate as NimiBackupEnvelope;
-}
+};
 
-export async function inspectRemoteNimiBackup(
+export const inspectRemoteNimiBackup = async (
   storage: NimiPcStorageSurface,
-): Promise<NimiInspectRemoteResult> {
+): Promise<NimiInspectRemoteResult> => {
   let doc: { value: unknown; sizeBytes: number };
   try {
     doc = await storage.readJson(NIMI_BACKUP_JSON_PATH);
   } catch (error) {
-    if (isNotFoundError(error)) {
+    if (isNimiStorageNotFoundError(error)) {
       return { found: false };
     }
     throw error;
@@ -240,9 +184,9 @@ export async function inspectRemoteNimiBackup(
       ? { assetPath: envelope.assetPath }
       : {}),
   };
-}
+};
 
-export async function saveBackupToNimiPc(
+export const saveBackupToNimiPc = async (
   storage: NimiPcStorageSurface,
   backupPayload: Record<string, unknown>,
   options?: {
@@ -250,7 +194,7 @@ export async function saveBackupToNimiPc(
     readonly now?: string;
     readonly overflowThresholdBytes?: number;
   },
-): Promise<NimiRemoteBackupMeta> {
+): Promise<NimiRemoteBackupMeta> => {
   const normalizedBackup = normalizeNimiJsonValue(backupPayload);
   const serializedBackup = JSON.stringify(normalizedBackup);
   const backupBytes = new TextEncoder().encode(serializedBackup);
@@ -277,7 +221,9 @@ export async function saveBackupToNimiPc(
       assetRecord.sizeBytes !== backupBytes.byteLength
     ) {
       throw new Error(
-        `Nimi PC asset verification failed: expected ${sha256} (${backupBytes.byteLength} B), got ${assetRecord.sha256} (${assetRecord.sizeBytes} B).`,
+        `Nimi PC asset verification failed: expected ${sha256} ` +
+          `(${backupBytes.byteLength} B), got ${assetRecord.sha256} ` +
+          `(${assetRecord.sizeBytes} B).`,
       );
     }
 
@@ -323,16 +269,16 @@ export async function saveBackupToNimiPc(
     sha256,
     summary,
   };
-}
+};
 
-export async function readBackupFromNimiPc(
+export const readBackupFromNimiPc = async (
   storage: NimiPcStorageSurface,
-): Promise<NimiReadRemoteBackupResult> {
+): Promise<NimiReadRemoteBackupResult> => {
   let doc: { value: unknown; sizeBytes: number };
   try {
     doc = await storage.readJson(NIMI_BACKUP_JSON_PATH);
   } catch (error) {
-    if (isNotFoundError(error)) {
+    if (isNimiStorageNotFoundError(error)) {
       return { found: false };
     }
     throw error;
@@ -370,7 +316,7 @@ export async function readBackupFromNimiPc(
   try {
     assetBytes = await readAssetUtf8(storage.assets, envelope.assetPath);
   } catch (error) {
-    if (isNotFoundError(error)) {
+    if (isNimiStorageNotFoundError(error)) {
       throw new Error(
         `Nimi PC backup asset (${envelope.assetPath}) was not found. Save a fresh backup from this device.`,
       );
@@ -394,4 +340,4 @@ export async function readBackupFromNimiPc(
     meta,
     backup: parsed as Record<string, unknown>,
   };
-}
+};

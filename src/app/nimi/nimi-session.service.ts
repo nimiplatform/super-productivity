@@ -14,6 +14,7 @@ export class NimiSessionService {
     connected: false,
     viewKey: null,
     scope: null,
+    coachSlotReady: false,
     revokedReason: null,
   });
 
@@ -44,14 +45,6 @@ export class NimiSessionService {
 
   registerAbortHandler(handler: (reason: string) => void): () => void {
     return this._controller.registerAbortHandler(handler);
-  }
-
-  hasPromptedGuestImport(viewKey: string): boolean {
-    return this._controller.hasPromptedGuestImport(viewKey);
-  }
-
-  markGuestImportPrompted(viewKey: string): void {
-    this._controller.markGuestImportPrompted(viewKey);
   }
 
   clearAuthenticatedCaches(): void {

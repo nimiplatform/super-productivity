@@ -1,6 +1,7 @@
 import {
   getNimiShell,
   isNimiConnectionRequiredResult,
+  isNimiSlotReady,
   requireNimiRuntime,
   waitForNimiShell,
   type NimiAppScope,
@@ -19,36 +20,42 @@ export const NIMI_COACH_SLOT_ID = 'coach' as const;
  */
 export const IS_NIMI_APP = true;
 
-export function getActiveNimiShell(): NimiShellElement | null {
-  return getNimiShell();
-}
+export const getActiveNimiShell = (): NimiShellElement | null => getNimiShell();
 
-export async function waitForActiveNimiShell(
+export const waitForActiveNimiShell = async (
   timeoutMs = 5000,
-): Promise<NimiShellElement | null> {
+): Promise<NimiShellElement | null> => {
   try {
     return await waitForNimiShell({ timeoutMs });
   } catch {
     return getNimiShell();
   }
-}
+};
 
-export function getPassiveNimiScope(): NimiAppScope | null {
-  return getNimiShell()?.scope ?? null;
-}
+export const getPassiveNimiScope = (): NimiAppScope | null =>
+  getNimiShell()?.scope ?? null;
 
-export async function guardNimiAction(options: {
+export const isNimiSlotConfigured = (
+  slotId: string = NIMI_COACH_SLOT_ID,
+  shell: NimiShellElement | null = getActiveNimiShell(),
+): boolean => {
+  if (!shell || typeof shell.getSlotState !== 'function') {
+    return false;
+  }
+  return isNimiSlotReady(shell.getSlotState(slotId));
+};
+
+export const guardNimiAction = async (options: {
   feature: string;
   action: NimiRequireRuntimeAction;
   slotId?: string;
   silent?: boolean;
-}): Promise<NimiRequireRuntimeResult> {
-  return requireNimiRuntime({
+}): Promise<NimiRequireRuntimeResult> =>
+  requireNimiRuntime({
     feature: options.feature,
     action: options.action,
     ...(options.slotId ? { slotId: options.slotId } : {}),
     ...(options.silent !== undefined ? { silent: options.silent } : {}),
   });
-}
 
-export { isNimiConnectionRequiredResult };
+export { isNimiConnectionRequiredResult, isNimiSlotReady };

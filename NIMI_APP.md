@@ -20,7 +20,7 @@ AI requests run only when you trigger them. If Nimi is disconnected or the `coac
 
 - **Guest Mode**: Tasks, projects, time logs, and preferences are stored locally in browser IndexedDB on this device.
 - **Nimi PC Sync**: Click the **Nimi PC Sync** button in the top header to explicitly save your complete Super Productivity backup (`super-productivity/v1/backup.json`, automatically overflowing large backups over 200 KiB to Nimi managed assets) or restore a saved backup from your connected Nimi PC.
-- **Account Isolation**: Guest IndexedDB data is kept isolated from Nimi PC backups. When connecting with non-empty guest tasks and an existing Nimi PC backup, the app prompts explicitly once before importing or replacing data. Signing out or revoking access aborts active AI calls and clears authenticated sync session caches.
+- **Account Isolation**: Local IndexedDB data stays isolated from Nimi PC backups until you explicitly choose Save or Restore in Nimi PC Sync. Transient disconnects only abort in-flight AI streams and never clear your local tasks or projects; explicit sign-out or revocation clears cached remote backup metadata.
 - **Portable Backups**: Upstream JSON export and import under Settings remain fully supported.
 
 ## Limitations & Scope

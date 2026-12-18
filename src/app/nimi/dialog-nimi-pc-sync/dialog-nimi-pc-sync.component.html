@@ -22,7 +22,7 @@
   }
 
   <div class="info-card">
-    <div class="card-heading">This Device (Local IndexedDB)</div>
+    <div class="card-heading">This Device (Local Workspace)</div>
     @if (localStats(); as stats) {
       <div class="metrics-row">
         <span
@@ -37,81 +37,10 @@
       </div>
     }
     <p class="card-sub">
-      @if (sessionState().connected) {
-        Connected to Nimi PC. Guest local data stays isolated until you explicitly save or
-        restore below.
-      } @else {
-        Guest Preview mode — data is saved locally in browser IndexedDB only (not yet
-        synced to Nimi PC).
-      }
+      Stored locally in this browser. Backups are only saved to or restored from Nimi PC
+      when you choose an action below.
     </p>
   </div>
-
-  @if (guestPrompt() === 'prompt-first-upload') {
-    <div class="prompt-card">
-      <div class="card-heading">Import Local Guest Tasks to Nimi PC?</div>
-      <p class="card-sub">
-        Your connected Nimi PC has no Super Productivity backup yet, while this device has
-        local guest tasks. Choose whether to save them now or keep them local-only.
-      </p>
-      <div class="prompt-actions">
-        <button
-          mat-flat-button
-          color="primary"
-          type="button"
-          [disabled]="busy()"
-          (click)="saveToNimiPc()"
-        >
-          Save Guest Tasks to Nimi PC
-        </button>
-        <button
-          mat-stroked-button
-          type="button"
-          [disabled]="busy()"
-          (click)="dismissGuestPrompt()"
-        >
-          Keep Local Only
-        </button>
-      </div>
-    </div>
-  }
-
-  @if (guestPrompt() === 'prompt-conflict-choice') {
-    <div class="prompt-card">
-      <div class="card-heading">Local Guest Tasks &amp; Nimi PC Backup Both Exist</div>
-      <p class="card-sub">
-        Guest IndexedDB data is never merged silently. Explicitly choose which backup
-        should take precedence, or keep them separate for now.
-      </p>
-      <div class="prompt-actions">
-        <button
-          mat-flat-button
-          color="primary"
-          type="button"
-          [disabled]="busy()"
-          (click)="executeRestoreFromNimiPc()"
-        >
-          Load Nimi PC Backup
-        </button>
-        <button
-          mat-stroked-button
-          type="button"
-          [disabled]="busy()"
-          (click)="saveToNimiPc()"
-        >
-          Upload Local Guest Tasks
-        </button>
-        <button
-          mat-button
-          type="button"
-          [disabled]="busy()"
-          (click)="dismissGuestPrompt()"
-        >
-          Keep Separate
-        </button>
-      </div>
-    </div>
-  }
 
   <div class="info-card">
     <div class="card-heading">Nimi PC Storage (`super-productivity/v1/backup.json`)</div>
@@ -135,15 +64,12 @@
       <p class="card-sub">No backup saved on your Nimi PC yet.</p>
     } @else {
       <p class="card-sub">
-        Click <strong>Check Nimi PC Backup</strong> or <strong>Save to Nimi PC</strong> to
-        connect on demand. Large backups over 200 KiB automatically overflow to Nimi
-        managed assets.
+        Back up your workspace to Nimi PC or restore an existing backup on demand. Backups
+        over 200 KiB automatically overflow to Nimi managed assets.
       </p>
     }
     @if (lastConfirmedSyncAt(); as confirmedAt) {
-      <p class="card-sub confirmed">
-        Last confirmed sync this session: {{ confirmedAt }}
-      </p>
+      <p class="card-sub confirmed">Last synced this session: {{ confirmedAt }}</p>
     }
   </div>
 
