@@ -1,0 +1,24 @@
+packages:
+  - 'packages/sync-core'
+  - 'packages/sync-providers'
+  - 'packages/shared-schema'
+  - 'packages/plugin-api'
+  - 'packages/vite-plugin'
+linkWorkspacePackages: true
+hoistWorkspacePackages: true
+shamefullyHoist: true
+onlyBuiltDependencies:
+  - esbuild
+  - '@napi-rs/image'
+  - ts-patch
+overrides:
+  '@nimiplatform/app-shell': 'file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz'
+  '@nimiplatform/app-tools': 'file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz'
+  'app-builder-lib>minimatch': '10.2.5'
+  '@electron/asar>minimatch': '3.1.5'
+  '@angular/build>undici': '7.29.1'
+  'node-gyp>undici': '6.29.1'
+  'sockjs>uuid': '11.1.1'
+  'ws': '8.23.1'
+  'esbuild': '0.28.2'
+  'karma>qs': '6.16.2'

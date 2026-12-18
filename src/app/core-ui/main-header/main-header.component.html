@@ -121,6 +121,30 @@
           }
         </div>
 
+        <button
+          class="secondary-header-action"
+          data-testid="nimi-coach-btn"
+          aria-label="Open Nimi AI Coach"
+          matTooltip="Nimi AI Coach (Task Breakdown, Timeboxing & Reflection)"
+          (click)="openNimiCoach()"
+          mat-icon-button
+          type="button"
+        >
+          <mat-icon>auto_awesome</mat-icon>
+        </button>
+
+        <button
+          class="secondary-header-action"
+          data-testid="nimi-sync-btn"
+          aria-label="Open Nimi PC Backup and Sync"
+          matTooltip="Nimi PC Sync"
+          (click)="openNimiPcSync()"
+          mat-icon-button
+          type="button"
+        >
+          <mat-icon>cloud_sync</mat-icon>
+        </button>
+
         @if (isSyncIconEnabled()) {
           <button
             class="sync-btn secondary-header-action"

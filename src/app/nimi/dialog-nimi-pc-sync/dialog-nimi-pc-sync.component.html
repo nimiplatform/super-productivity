@@ -1,0 +1,237 @@
+<div
+  mat-dialog-title
+  class="sync-header"
+>
+  <div class="sync-title-row">
+    <mat-icon class="sync-icon">cloud_sync</mat-icon>
+    <span>Nimi PC Backup &amp; Sync</span>
+  </div>
+  <button
+    mat-icon-button
+    mat-dialog-close
+    aria-label="Close Nimi PC Sync"
+    type="button"
+  >
+    <mat-icon>close</mat-icon>
+  </button>
+</div>
+
+<mat-dialog-content class="sync-content">
+  @if (busy()) {
+    <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+  }
+
+  <div class="info-card">
+    <div class="card-heading">This Device (Local IndexedDB)</div>
+    @if (localStats(); as stats) {
+      <div class="metrics-row">
+        <span
+          >Tasks: <strong>{{ stats.taskCount }}</strong></span
+        >
+        <span
+          >Completed: <strong>{{ stats.completedTaskCount }}</strong></span
+        >
+        <span
+          >Projects: <strong>{{ stats.projectCount }}</strong></span
+        >
+      </div>
+    }
+    <p class="card-sub">
+      @if (sessionState().connected) {
+        Connected to Nimi PC. Guest local data stays isolated until you explicitly save or
+        restore below.
+      } @else {
+        Guest Preview mode — data is saved locally in browser IndexedDB only (not yet
+        synced to Nimi PC).
+      }
+    </p>
+  </div>
+
+  @if (guestPrompt() === 'prompt-first-upload') {
+    <div class="prompt-card">
+      <div class="card-heading">Import Local Guest Tasks to Nimi PC?</div>
+      <p class="card-sub">
+        Your connected Nimi PC has no Super Productivity backup yet, while this device has
+        local guest tasks. Choose whether to save them now or keep them local-only.
+      </p>
+      <div class="prompt-actions">
+        <button
+          mat-flat-button
+          color="primary"
+          type="button"
+          [disabled]="busy()"
+          (click)="saveToNimiPc()"
+        >
+          Save Guest Tasks to Nimi PC
+        </button>
+        <button
+          mat-stroked-button
+          type="button"
+          [disabled]="busy()"
+          (click)="dismissGuestPrompt()"
+        >
+          Keep Local Only
+        </button>
+      </div>
+    </div>
+  }
+
+  @if (guestPrompt() === 'prompt-conflict-choice') {
+    <div class="prompt-card">
+      <div class="card-heading">Local Guest Tasks &amp; Nimi PC Backup Both Exist</div>
+      <p class="card-sub">
+        Guest IndexedDB data is never merged silently. Explicitly choose which backup
+        should take precedence, or keep them separate for now.
+      </p>
+      <div class="prompt-actions">
+        <button
+          mat-flat-button
+          color="primary"
+          type="button"
+          [disabled]="busy()"
+          (click)="executeRestoreFromNimiPc()"
+        >
+          Load Nimi PC Backup
+        </button>
+        <button
+          mat-stroked-button
+          type="button"
+          [disabled]="busy()"
+          (click)="saveToNimiPc()"
+        >
+          Upload Local Guest Tasks
+        </button>
+        <button
+          mat-button
+          type="button"
+          [disabled]="busy()"
+          (click)="dismissGuestPrompt()"
+        >
+          Keep Separate
+        </button>
+      </div>
+    </div>
+  }
+
+  <div class="info-card">
+    <div class="card-heading">Nimi PC Storage (`super-productivity/v1/backup.json`)</div>
+    @if (remoteMeta(); as meta) {
+      <div class="metrics-row">
+        <span
+          >Tasks: <strong>{{ meta.summary.taskCount }}</strong></span
+        >
+        <span
+          >Projects: <strong>{{ meta.summary.projectCount }}</strong></span
+        >
+        <span
+          >Size: <strong>{{ formattedRemoteSize() }}</strong></span
+        >
+        <span
+          >Mode: <strong>{{ meta.storageMode }}</strong></span
+        >
+      </div>
+      <p class="card-sub">Last saved on Nimi PC: {{ meta.savedAt }}</p>
+    } @else if (remoteChecked()) {
+      <p class="card-sub">No backup saved on your Nimi PC yet.</p>
+    } @else {
+      <p class="card-sub">
+        Click <strong>Check Nimi PC Backup</strong> or <strong>Save to Nimi PC</strong> to
+        connect on demand. Large backups over 200 KiB automatically overflow to Nimi
+        managed assets.
+      </p>
+    }
+    @if (lastConfirmedSyncAt(); as confirmedAt) {
+      <p class="card-sub confirmed">
+        Last confirmed sync this session: {{ confirmedAt }}
+      </p>
+    }
+  </div>
+
+  @if (confirmRestorePending()) {
+    <div
+      class="prompt-card warn"
+      role="alert"
+    >
+      <div class="card-heading">Confirm Restore from Nimi PC</div>
+      <p class="card-sub">
+        Restoring will replace current local tasks and projects on this device with the
+        complete backup stored on your Nimi PC.
+      </p>
+      <div class="prompt-actions">
+        <button
+          mat-flat-button
+          color="warn"
+          type="button"
+          [disabled]="busy()"
+          (click)="executeRestoreFromNimiPc()"
+        >
+          Confirm Replace Local Data
+        </button>
+        <button
+          mat-stroked-button
+          type="button"
+          (click)="confirmRestorePending.set(false)"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  }
+
+  @if (statusMessage()) {
+    <div class="status-banner ok">{{ statusMessage() }}</div>
+  }
+  @if (errorMessage()) {
+    <div
+      class="status-banner err"
+      role="alert"
+    >
+      {{ errorMessage() }}
+    </div>
+  }
+
+  <div class="action-row">
+    <button
+      mat-stroked-button
+      type="button"
+      data-testid="nimi-sync-check-btn"
+      [disabled]="busy()"
+      (click)="checkRemoteBackup()"
+    >
+      <mat-icon>refresh</mat-icon>
+      Check Nimi PC Backup
+    </button>
+    <button
+      mat-flat-button
+      color="primary"
+      type="button"
+      data-testid="nimi-sync-save-btn"
+      [disabled]="busy()"
+      (click)="saveToNimiPc()"
+    >
+      <mat-icon>cloud_upload</mat-icon>
+      Save to Nimi PC
+    </button>
+    <button
+      mat-stroked-button
+      color="accent"
+      type="button"
+      data-testid="nimi-sync-restore-btn"
+      [disabled]="busy()"
+      (click)="requestRestoreFromNimiPc()"
+    >
+      <mat-icon>cloud_download</mat-icon>
+      Restore from Nimi PC
+    </button>
+  </div>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button
+    mat-button
+    mat-dialog-close
+    type="button"
+  >
+    Close
+  </button>
+</mat-dialog-actions>

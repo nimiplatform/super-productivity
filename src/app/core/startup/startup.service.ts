@@ -13,6 +13,7 @@ import { ChromeExtensionInterfaceService } from '../chrome-extension-interface/c
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- grandfathered layer-boundary debt
 import { ProjectService } from '../../features/project/project.service';
 import { IS_ELECTRON } from '../../app.constants';
+import { IS_NIMI_APP } from '../../nimi/nimi-env';
 import { Log } from '../log';
 import { T } from '../../t.const';
 import { OperationLogStoreService } from '../../op-log/persistence/operation-log-store.service';
@@ -154,7 +155,9 @@ export class StartupService {
     // deferred init
     window.setTimeout(async () => {
       this._trackingReminderService.init();
-      this._updateCheckService.init();
+      if (!IS_NIMI_APP) {
+        this._updateCheckService.init();
+      }
       this._checkAvailableStorage();
       this._initOfflineBanner();
 
@@ -192,7 +195,9 @@ export class StartupService {
         }
       }
 
-      this._ratePromptService.init();
+      if (!IS_NIMI_APP) {
+        this._ratePromptService.init();
+      }
       await this._initPlugins();
       // Last in the deferred body: the snack it may open is persistent and the
       // single snack slot must not be reclaimed by the productivity tip above.
@@ -214,7 +219,7 @@ export class StartupService {
       window.addEventListener('beforeunload', (e) => {
         const gCfg = this._globalConfigService.cfg();
         if (!gCfg) {
-          throw new Error();
+          return;
         }
         if (
           gCfg.misc.isConfirmBeforeExit ||
@@ -225,8 +230,8 @@ export class StartupService {
         }
       });
 
-      // Chrome extension only works in web browser, not native mobile apps
-      if (!this._platformService.isNative) {
+      // Chrome extension only works in web browser, not native mobile apps or Nimi managed-web
+      if (!this._platformService.isNative && !IS_NIMI_APP) {
         this._chromeExtensionInterfaceService.init();
       }
     }
@@ -470,12 +475,13 @@ export class StartupService {
             isNative,
             IS_ELECTRON,
           });
-          // Native + Electron persistence is OS-managed (not subject to browser
-          // eviction); also suppress during onboarding.
+          // Native + Electron + Nimi persistence is host-managed (not subject to browser
+          // eviction banner spam); also suppress during onboarding.
           if (
             !granted &&
             !isNative &&
             !IS_ELECTRON &&
+            !IS_NIMI_APP &&
             !OnboardingHintService.isOnboardingInProgress()
           ) {
             Log.warn('Persistence not allowed');
@@ -492,6 +498,9 @@ export class StartupService {
       })
       .catch((e) => {
         Log.log('Persistence: error', { isNative, IS_ELECTRON, error: e });
+        if (IS_NIMI_APP) {
+          return;
+        }
         const err = e && e.toString ? e.toString() : 'UNKNOWN';
         this._snackService.open({
           type: 'ERROR',
@@ -514,7 +523,7 @@ export class StartupService {
           const details = `${usageInMib} out of ${quotaInMib} MiB used (${percentUsed}%)`;
           // eslint-disable-next-line local-rules/no-user-content-in-logs -- grandfathered log baseline (2026-09), not yet triaged
           Log.log(details);
-          if (quotaInMib - usageInMib <= 333) {
+          if (quotaInMib > 0 && quotaInMib - usageInMib <= 333) {
             alertDialog(
               `There is only very little disk space available (${
                 quotaInMib - usageInMib

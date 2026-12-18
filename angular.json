@@ -212,6 +212,129 @@
               "aot": true,
               "extractLicenses": true,
               "serviceWorker": "ngsw-config.json"
+            },
+            "nimiDev": {
+              "budgets": [
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "20kb"
+                }
+              ],
+              "assets": [
+                "src/favicon.ico",
+                "src/assets",
+                "src/manifest.json",
+                "src/static",
+                {
+                  "glob": "types.ts",
+                  "input": "packages/plugin-api/src",
+                  "output": "assets/plugin-api"
+                }
+              ],
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "namedChunks": false,
+              "aot": false,
+              "serviceWorker": false
+            },
+            "nimiDesktop": {
+              "baseHref": "./",
+              "outputPath": {
+                "base": "dist/renderer",
+                "browser": ""
+              },
+              "assets": [
+                "src/favicon.ico",
+                "src/assets",
+                "src/manifest.json",
+                "src/static",
+                {
+                  "glob": "types.ts",
+                  "input": "packages/plugin-api/src",
+                  "output": "assets/plugin-api"
+                }
+              ],
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "6.5mb",
+                  "maximumError": "8mb"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "20kb"
+                }
+              ],
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.prod.ts"
+                }
+              ],
+              "optimization": {
+                "scripts": true,
+                "styles": {
+                  "minify": true,
+                  "inlineCritical": true
+                },
+                "fonts": true
+              },
+              "outputHashing": "all",
+              "sourceMap": false,
+              "namedChunks": false,
+              "aot": true,
+              "extractLicenses": true,
+              "serviceWorker": false
+            },
+            "nimiWeb": {
+              "baseHref": "/",
+              "outputPath": {
+                "base": "dist-web",
+                "browser": ""
+              },
+              "assets": [
+                "src/favicon.ico",
+                "src/assets",
+                "src/manifest.json",
+                "src/static",
+                {
+                  "glob": "types.ts",
+                  "input": "packages/plugin-api/src",
+                  "output": "assets/plugin-api"
+                }
+              ],
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "6.5mb",
+                  "maximumError": "8mb"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "20kb"
+                }
+              ],
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.prod.ts"
+                }
+              ],
+              "optimization": {
+                "scripts": true,
+                "styles": {
+                  "minify": true,
+                  "inlineCritical": true
+                },
+                "fonts": true
+              },
+              "outputHashing": "all",
+              "sourceMap": false,
+              "namedChunks": false,
+              "aot": true,
+              "extractLicenses": true,
+              "serviceWorker": false
             }
           }
         },
@@ -227,6 +350,9 @@
             },
             "development": {
               "buildTarget": "sp2:build:development"
+            },
+            "nimiDev": {
+              "buildTarget": "sp2:build:nimiDev"
             }
           },
           "defaultConfiguration": "development"

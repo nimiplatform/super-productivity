@@ -23,6 +23,8 @@ import { TaskWidgetSettingsService } from './features/config/task-widget-setting
 import { LayoutService } from './core-ui/layout/layout.service';
 import { SnackService } from './core/snack/snack.service';
 import { BodyClass, IS_ELECTRON } from './app.constants';
+import { IS_NIMI_APP } from './nimi/nimi-env';
+import { NimiSessionService } from './nimi/nimi-session.service';
 import { IS_MAC } from './util/is-mac';
 import { handleHomeEndInTextField } from './util/handle-home-end-in-text-field';
 import { handleMenuItemHotkey } from './util/handle-menu-item-hotkey';
@@ -175,6 +177,9 @@ export class AppComponent implements OnDestroy, AfterViewInit {
   );
   private _ngZone = inject(NgZone);
   private _document = inject(DOCUMENT, { optional: true });
+  // Injected for side-effect: observes Nimi shell scope passively and clears
+  // authenticated caches / aborts AI streams on disconnect or revocation.
+  private _nimiSessionService = inject(NimiSessionService);
   private _startupService = inject(StartupService);
   private _certTrustService = inject(CertTrustService);
   // Injected for side-effect: creates example tasks on first run
@@ -445,6 +450,7 @@ export class AppComponent implements OnDestroy, AfterViewInit {
     e: BeforeInstallPromptEvent,
   ): void {
     if (
+      IS_NIMI_APP ||
       IS_ELECTRON ||
       localStorage.getItem(LS.WEB_APP_INSTALL) ||
       OnboardingHintService.isOnboardingInProgress()

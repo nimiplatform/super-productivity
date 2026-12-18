@@ -14,6 +14,7 @@ import { registerLocaleData } from '@angular/common';
 
 import { environment } from './environments/environment';
 import { IS_ELECTRON } from './app/app.constants';
+import { IS_NIMI_APP } from './app/nimi/nimi-env';
 import { DEFAULT_LANGUAGE, LocaleImportFns } from './app/core/locale.constants';
 import {
   registerDefaultLocale,
@@ -217,6 +218,7 @@ bootstrapApplication(AppComponent, {
       ReactiveFormsModule,
       ServiceWorkerModule.register('sw.js', {
         enabled:
+          !IS_NIMI_APP &&
           !IS_ELECTRON &&
           !IS_NATIVE_PLATFORM &&
           (environment.production || environment.stage),
@@ -564,6 +566,7 @@ bootstrapApplication(AppComponent, {
 
   if (
     'serviceWorker' in navigator &&
+    !IS_NIMI_APP &&
     (environment.production || environment.stage) &&
     !IS_ELECTRON &&
     !IS_NATIVE_PLATFORM
@@ -575,18 +578,24 @@ bootstrapApplication(AppComponent, {
         Log.log('Service Worker Registration Error');
         Log.err(err);
       });
-  } else if ('serviceWorker' in navigator && (IS_ELECTRON || IS_NATIVE_PLATFORM)) {
-    navigator.serviceWorker
-      .getRegistrations()
-      .then((registrations) => {
-        for (const registration of registrations) {
-          registration.unregister();
-        }
-      })
-      .catch((e) => {
-        Log.err('ERROR when unregistering service worker');
-        Log.err(e);
-      });
+  } else if (
+    'serviceWorker' in navigator &&
+    (IS_NIMI_APP || IS_ELECTRON || IS_NATIVE_PLATFORM)
+  ) {
+    try {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((registrations) => {
+          for (const registration of registrations) {
+            void registration.unregister();
+          }
+        })
+        .catch(() => {
+          // Ignore on custom protocols such as nimi-app:// where SW APIs are unavailable.
+        });
+    } catch {
+      // Ignore synchronously thrown SecurityError on custom protocols.
+    }
   }
   return undefined;
 });

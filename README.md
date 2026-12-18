@@ -262,3 +262,13 @@ There are two sets of docs: the official one, maintained in this repository, and
   <li><strong>Code-Focused:</strong> Does not provide guides or conceptual explanations.</li>
   <li><strong>Cost:</strong> Potential future cost and higher resource usage than static docs.</li>
 </ol>
+
+<hr />
+
+<h2>Nimi Adaptation</h2>
+<ul>
+  <li><strong>Upstream repository:</strong> <a href="https://github.com/super-productivity/super-productivity">super-productivity/super-productivity</a></li>
+  <li><strong>Upstream baseline commit:</strong> <code>6e5d31503cd653618fdc780bdaaf223457bd77bf</code> (v20.3.2, MIT License preserved)</li>
+  <li><strong>Nimi identity:</strong> <code>io.github.nimiplatform.super-productivity</code> (<code>super-productivity</code>, carriers: <code>managed-web</code>, <code>web</code>, <code>guest-preview</code>)</li>
+  <li><strong>Added Nimi features:</strong> Nimi AI Productivity Coach (<code>coach</code> slot via <code>text.generate</code>: GTD Task Breakdown into store subtasks, Daily Timeboxing Top-3 Planner, Evening Reflection) and explicit Nimi PC Backup &amp; Sync (<code>super-productivity/v1/backup.json</code> with automatic managed-asset overflow above 200 KiB and strict Guest IndexedDB isolation).</li>
+</ul>

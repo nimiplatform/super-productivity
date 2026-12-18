@@ -1,0 +1,394 @@
+<div
+  mat-dialog-title
+  class="coach-header"
+>
+  <div class="coach-title-row">
+    <mat-icon class="coach-icon">auto_awesome</mat-icon>
+    <span>Nimi AI Productivity Coach</span>
+  </div>
+  <div class="coach-header-actions">
+    <nimi-model-pill slot-id="coach"></nimi-model-pill>
+    <button
+      mat-icon-button
+      mat-dialog-close
+      aria-label="Close AI Coach"
+      type="button"
+    >
+      <mat-icon>close</mat-icon>
+    </button>
+  </div>
+</div>
+
+<mat-dialog-content class="coach-content">
+  @if (isStreaming()) {
+    <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+  }
+
+  @if (errorMessage()) {
+    <div
+      class="coach-alert"
+      role="alert"
+    >
+      <mat-icon>error_outline</mat-icon>
+      <span>{{ errorMessage() }}</span>
+    </div>
+  }
+
+  <mat-tab-group animationDuration="150ms">
+    <mat-tab label="Task Breakdown">
+      <div class="tab-body">
+        <p class="tab-hint">
+          Break a complex task into concrete GTD subtasks with realistic time estimates
+          and insert them straight into Super Productivity.
+        </p>
+
+        <div class="form-row">
+          <mat-form-field class="full-width">
+            <mat-label>Target Task</mat-label>
+            <mat-select
+              [ngModel]="selectedTaskId()"
+              (ngModelChange)="selectedTaskId.set($event)"
+            >
+              <mat-option value="__custom__"
+                >+ New Goal (create task in Today)</mat-option
+              >
+              @for (task of undoneTasks(); track task.id) {
+                <mat-option [value]="task.id">
+                  {{ task.isToday ? '[Today] ' : '' }}{{ task.title }} ({{
+                    task.projectName
+                  }})
+                </mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+        </div>
+
+        @if (selectedTaskId() === '__custom__') {
+          <mat-form-field class="full-width">
+            <mat-label>Complex Goal / Task Title</mat-label>
+            <input
+              matInput
+              placeholder="e.g., Ship Q2 onboarding redesign"
+              [ngModel]="customGoalTitle()"
+              (ngModelChange)="customGoalTitle.set($event)"
+            />
+          </mat-form-field>
+        }
+
+        <mat-form-field class="full-width">
+          <mat-label>Extra Context (optional)</mat-label>
+          <input
+            matInput
+            placeholder="Constraints, deadline, definition of done..."
+            [ngModel]="breakdownContext()"
+            (ngModelChange)="breakdownContext.set($event)"
+          />
+        </mat-form-field>
+
+        <div class="action-bar">
+          <button
+            mat-flat-button
+            color="primary"
+            type="button"
+            data-testid="nimi-coach-run-breakdown"
+            [disabled]="isStreaming()"
+            (click)="generateBreakdown()"
+          >
+            <mat-icon>auto_awesome</mat-icon>
+            Break Down with AI
+          </button>
+          @if (isStreaming()) {
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="stopStreaming()"
+            >
+              Stop
+            </button>
+          }
+        </div>
+
+        @if (suggestedSubtasks().length > 0) {
+          <div class="result-card">
+            <div class="result-card-header">
+              <strong>Suggested Subtasks ({{ selectedSubtaskCount() }} selected)</strong>
+              <button
+                mat-flat-button
+                color="accent"
+                type="button"
+                data-testid="nimi-coach-apply-subtasks"
+                [disabled]="selectedSubtaskCount() === 0"
+                (click)="applySubtasksToStore()"
+              >
+                <mat-icon>playlist_add</mat-icon>
+                {{
+                  selectedTaskId() === '__custom__'
+                    ? 'Create Task + Subtasks'
+                    : 'Add Selected Subtasks'
+                }}
+              </button>
+            </div>
+            <div class="subtask-list">
+              @for (sub of suggestedSubtasks(); track $index) {
+                <div class="subtask-row">
+                  <mat-checkbox
+                    [checked]="sub.selected"
+                    (change)="toggleSubtask($index, $event.checked)"
+                  >
+                    {{ sub.title }}
+                  </mat-checkbox>
+                  <label class="minutes-input">
+                    <input
+                      type="number"
+                      min="5"
+                      max="240"
+                      step="5"
+                      [ngModel]="sub.estimateMinutes"
+                      (ngModelChange)="updateSubtaskMinutes($index, +$event)"
+                      [attr.aria-label]="'Estimate in minutes for ' + sub.title"
+                    />
+                    <span>min</span>
+                  </label>
+                </div>
+              }
+            </div>
+          </div>
+        } @else if (breakdownStreamPreview()) {
+          <pre class="stream-preview">{{ breakdownStreamPreview() }}</pre>
+        }
+      </div>
+    </mat-tab>
+
+    <mat-tab label="Daily Timebox">
+      <div class="tab-body">
+        @if (workspace(); as ws) {
+          <div class="stats-strip">
+            <span
+              >Today undone: <strong>{{ ws.undoneTodayCount }}</strong></span
+            >
+            <span
+              >Backlog undone: <strong>{{ ws.backlogUndoneCount }}</strong></span
+            >
+            <span
+              >Estimated Today:
+              <strong>{{ ws.totalEstimatedTodayMinutes }}m</strong></span
+            >
+          </div>
+        }
+
+        <div class="two-col">
+          <mat-form-field>
+            <mat-label>Available Focus Hours</mat-label>
+            <input
+              matInput
+              type="number"
+              min="1"
+              max="14"
+              step="0.5"
+              [ngModel]="availableHours()"
+              (ngModelChange)="availableHours.set(+$event || 6)"
+            />
+          </mat-form-field>
+          <mat-form-field>
+            <mat-label>Start Time</mat-label>
+            <input
+              matInput
+              type="time"
+              [ngModel]="startTime()"
+              (ngModelChange)="startTime.set($event || '09:00')"
+            />
+          </mat-form-field>
+        </div>
+
+        <mat-form-field class="full-width">
+          <mat-label>Priority Focus / Energy Note (optional)</mat-label>
+          <input
+            matInput
+            placeholder="e.g., Deep work before noon, meetings 2-3pm"
+            [ngModel]="focusGoal()"
+            (ngModelChange)="focusGoal.set($event)"
+          />
+        </mat-form-field>
+
+        <div class="action-bar">
+          <button
+            mat-flat-button
+            color="primary"
+            type="button"
+            data-testid="nimi-coach-run-plan"
+            [disabled]="isStreaming()"
+            (click)="generateDailyPlan()"
+          >
+            <mat-icon>schedule</mat-icon>
+            Generate Top-3 &amp; Timebox
+          </button>
+          @if (isStreaming()) {
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="stopStreaming()"
+            >
+              Stop
+            </button>
+          }
+        </div>
+
+        @if (dailyPlan(); as plan) {
+          <div class="result-card">
+            <div class="result-card-header">
+              <strong>Today's Focus Plan</strong>
+              <div class="inline-actions">
+                @if (plan.topThree.length > 0) {
+                  <button
+                    mat-flat-button
+                    color="accent"
+                    type="button"
+                    (click)="schedulePlanTopThree()"
+                  >
+                    <mat-icon>today</mat-icon>
+                    Schedule Top-3 to Today
+                  </button>
+                }
+                <button
+                  mat-stroked-button
+                  type="button"
+                  (click)="saveDailyPlanAsNote()"
+                >
+                  <mat-icon>note_add</mat-icon>
+                  Save Note
+                </button>
+              </div>
+            </div>
+
+            @if (plan.topThree.length > 0) {
+              <div class="section-label">Top 3 Priorities</div>
+              <ul class="plan-list">
+                @for (item of plan.topThree; track $index) {
+                  <li>
+                    <strong>{{ item.title }}</strong> ({{ item.estimateMinutes }}m)
+                    @if (item.reason) {
+                      <span class="muted"> — {{ item.reason }}</span>
+                    }
+                  </li>
+                }
+              </ul>
+            }
+
+            @if (plan.schedule.length > 0) {
+              <div class="section-label">Timeboxed Blocks</div>
+              <ul class="plan-list">
+                @for (slot of plan.schedule; track $index) {
+                  <li>
+                    <code class="time-badge">{{ slot.timeRange }}</code>
+                    <span>{{ slot.title }}</span>
+                    @if (slot.focusTip) {
+                      <span class="muted"> · {{ slot.focusTip }}</span>
+                    }
+                  </li>
+                }
+              </ul>
+            }
+
+            @if (plan.coachNote) {
+              <p class="coach-note">{{ plan.coachNote }}</p>
+            }
+          </div>
+        } @else if (planStreamPreview()) {
+          <pre class="stream-preview">{{ planStreamPreview() }}</pre>
+        }
+      </div>
+    </mat-tab>
+
+    <mat-tab label="Evening Reflection">
+      <div class="tab-body">
+        @if (workspace(); as ws) {
+          <div class="stats-strip">
+            <span
+              >Date: <strong>{{ ws.todayDate }}</strong></span
+            >
+            <span
+              >Tracked today: <strong>{{ ws.totalTrackedTodayMinutes }}m</strong></span
+            >
+            <span
+              >Completed: <strong>{{ ws.completedTodayCount }}</strong></span
+            >
+            <span
+              >Remaining: <strong>{{ ws.undoneTodayCount }}</strong></span
+            >
+          </div>
+        }
+
+        <mat-form-field class="full-width">
+          <mat-label>How did today feel? (optional)</mat-label>
+          <input
+            matInput
+            placeholder="Interruptions, energy level, blockers..."
+            [ngModel]="reflectionNote()"
+            (ngModelChange)="reflectionNote.set($event)"
+          />
+        </mat-form-field>
+
+        <div class="action-bar">
+          <button
+            mat-flat-button
+            color="primary"
+            type="button"
+            data-testid="nimi-coach-run-reflect"
+            [disabled]="isStreaming()"
+            (click)="generateReflection()"
+          >
+            <mat-icon>nights_stay</mat-icon>
+            Write Evening Review
+          </button>
+          @if (isStreaming()) {
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="stopStreaming()"
+            >
+              Stop
+            </button>
+          }
+        </div>
+
+        @if (reflectionMarkdown()) {
+          <div class="result-card">
+            <div class="result-card-header">
+              <strong>Daily Productivity Reflection</strong>
+              <div class="inline-actions">
+                <button
+                  mat-flat-button
+                  color="accent"
+                  type="button"
+                  (click)="saveReflectionAsNote()"
+                >
+                  <mat-icon>note_add</mat-icon>
+                  Save as Pinned Note
+                </button>
+                <button
+                  mat-stroked-button
+                  type="button"
+                  (click)="copyReflection()"
+                >
+                  <mat-icon>content_copy</mat-icon>
+                  Copy
+                </button>
+              </div>
+            </div>
+            <pre class="reflection-body">{{ reflectionMarkdown() }}</pre>
+          </div>
+        }
+      </div>
+    </mat-tab>
+  </mat-tab-group>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button
+    mat-button
+    mat-dialog-close
+    type="button"
+  >
+    Close
+  </button>
+</mat-dialog-actions>

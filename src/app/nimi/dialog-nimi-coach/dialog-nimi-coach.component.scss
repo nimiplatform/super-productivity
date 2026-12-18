@@ -1,0 +1,193 @@
+.coach-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.coach-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.coach-icon {
+  color: var(--c-primary, #3f51b5);
+}
+
+.coach-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.coach-content {
+  min-width: min(640px, 86vw);
+  max-width: 720px;
+  padding-top: 4px;
+}
+
+.tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 4px 8px;
+}
+
+.tab-hint {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.8;
+}
+
+.full-width {
+  width: 100%;
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.action-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stats-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.1);
+  font-size: 13px;
+}
+
+.coach-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: rgba(211, 47, 47, 0.14);
+  color: #e53935;
+  font-size: 13px;
+}
+
+.result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  background: rgba(128, 128, 128, 0.06);
+}
+
+.result-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.subtask-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.subtask-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.minutes-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  opacity: 0.85;
+  flex-shrink: 0;
+
+  input {
+    width: 54px;
+    padding: 4px 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(128, 128, 128, 0.4);
+    background: transparent;
+    color: inherit;
+    text-align: right;
+  }
+}
+
+.section-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+  margin-top: 4px;
+}
+
+.plan-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.time-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.16);
+  font-size: 12px;
+}
+
+.muted {
+  opacity: 0.78;
+}
+
+.coach-note {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--c-primary, #3f51b5);
+  background: rgba(128, 128, 128, 0.08);
+  font-size: 13px;
+}
+
+.stream-preview,
+.reflection-body {
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.08);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  max-height: 280px;
+  overflow-y: auto;
+}

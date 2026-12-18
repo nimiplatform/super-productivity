@@ -1,0 +1,53 @@
+schema_version: 2
+app_id: io.github.nimiplatform.super-productivity
+profile: standalone
+manifest_role: submitted-input
+carriers:
+  - managed-web
+  - web
+locales:
+  en:
+    display_name: Super Productivity
+    summary: Offline-first GTD task manager, timeboxer, Pomodoro timer, and time tracker with Nimi AI Coaching and PC backup sync.
+  zh:
+    display_name: Super Productivity 超级效率
+    summary: 本地优先的 GTD 任务管理、时间盒规划、番茄钟与工时追踪工具，集成 Nimi AI 拆解规划教练与 PC 备份同步。
+surface_tone: auto
+access_mode: guest-preview
+public_slug: super-productivity
+routing_mode: spa
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: coach
+    capability_contract: text.generate
+    label: AI Productivity Coach
+    description: GTD task breakdown into actionable subtasks with time estimates, daily timeboxing Top-3 planner, and evening productivity reflection.
+    required: true
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build
+  test_command: pnpm run test:app
+  targets:
+    desktop-universal:
+      payload_path: dist/renderer
+      runtime_entry: payload/index.html
+      build_command: pnpm run build
+    web:
+      payload_path: dist-web
+      runtime_entry: payload/index.html
+      build_command: pnpm run build:web
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4421
+  web:
+    command: pnpm run dev:web
+    local_port: 4421
+metadata:
+  icon: assets/icon.png
+  homepage_url: https://github.com/nimiplatform/super-productivity
+  support_url: https://github.com/nimiplatform/super-productivity/issues

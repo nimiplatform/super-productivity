@@ -1,5 +1,6 @@
 import { InjectionToken } from '@angular/core';
 import { IS_NATIVE_PLATFORM } from '../util/is-native-platform';
+import { IS_NIMI_APP } from '../nimi/nimi-env';
 
 // Each plugin's `id` (from its manifest.json, distinct from the asset path
 // here) becomes the entityId prefix for all data it persists via
@@ -59,10 +60,13 @@ export const PLATFORM_PLUGIN_PATHS = new InjectionToken<readonly string[]>(
   'PLATFORM_PLUGIN_PATHS',
   {
     providedIn: 'root',
-    factory: () => [
-      ...getBundledPluginPaths(IS_NATIVE_PLATFORM),
-      'assets/bundled-plugins/ai-productivity-prompts', // discover-only
-    ],
+    factory: () =>
+      IS_NIMI_APP
+        ? []
+        : [
+            ...getBundledPluginPaths(IS_NATIVE_PLATFORM),
+            'assets/bundled-plugins/ai-productivity-prompts', // discover-only
+          ],
   },
 );
 

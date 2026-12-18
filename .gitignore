@@ -16,6 +16,11 @@ src/app/config/env.generated.ts
 # compiled output
 /.tmp
 /dist
+dist/
+/dist-web
+dist-web/
+**/.vite/
+/.nimi/local/
 /app-builds
 /tmp
 /logs

@@ -50,6 +50,8 @@ import { FocusButtonComponent } from './focus-button/focus-button.component';
 import { EmlDropDirective } from '../../core/drop-paste-input/eml-drop.directive';
 import { wheelDeltaPx } from '../../util/wheel-delta-px';
 import { openSyncSettingsDialog } from '../../imex/sync/open-sync-settings-dialog';
+import { DialogNimiCoachComponent } from '../../nimi/dialog-nimi-coach/dialog-nimi-coach.component';
+import { DialogNimiPcSyncComponent } from '../../nimi/dialog-nimi-pc-sync/dialog-nimi-pc-sync.component';
 
 /**
  * How long a reveal keeps re-asserting its edge while the row's own box is
@@ -685,6 +687,22 @@ export class MainHeaderComponent implements OnDestroy {
         this.dialogSyncCfgRef = null;
       }),
     );
+  }
+
+  openNimiCoach(): void {
+    this.matDialog.open(DialogNimiCoachComponent, {
+      width: '680px',
+      maxWidth: '94vw',
+      restoreFocus: true,
+    });
+  }
+
+  openNimiPcSync(): void {
+    this.matDialog.open(DialogNimiPcSyncComponent, {
+      width: '580px',
+      maxWidth: '94vw',
+      restoreFocus: true,
+    });
   }
 
   get kb(): KeyboardConfig {
