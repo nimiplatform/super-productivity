@@ -3,7 +3,6 @@
 The storefront introduces the experience people can try. Root `NIMI_APP.md` is ALWAYS the canonical English (`en`) introduction; non-`en` peer translations use `NIMI_APP.<lang>.md` (`NIMI_APP.en.md` is strictly forbidden).
 
 In `nimi.app.yaml` (`schema_version: 2`):
-
 - Declare top-level `locales.<lang>.{display_name, summary}` (including required `locales.en`). This top-level `locales` map is the single source projected to both `app-info.json` and Storefront v2 — do NOT duplicate `display_name` or `summary` inside `metadata.storefront.locales.<lang>`.
 - Under `metadata.storefront`, set `schema_version: 2`, `default_locale: en`, one `primary_genre`, optional up to two distinct `secondary_genres`, optional up to six `tag_ids`, and `brand.accent_color` + `brand.surface_tone` (`light | dark | vivid`, distinct from top-level shell `surface_tone: light | dark | auto`).
 - For each public locale in `metadata.storefront.locales.<lang>`, supply `tagline` and optional up to four `highlights` (`id`, `title`, `description`, optional `showcase_id`). Both English (`en`) and Chinese (`zh`) entries are required for public listing. Use root `NIMI_APP.md` for English and `NIMI_APP.<lang>.md` for each translation, such as `NIMI_APP.zh.md`. In offline `app-info.json` (`localization`), missing non-`en` introductions are omitted rather than copied from `NIMI_APP.md` so Home falls back cleanly; public `check/pack --storefront` requires an introduction for every declared public locale.

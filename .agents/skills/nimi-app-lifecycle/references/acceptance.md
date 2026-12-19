@@ -2,12 +2,12 @@
 
 Choose the App version, platform, environment and action that establish the requested result. Follow the relevant route only. Reuse the App's existing package scripts, tests and applicable evidence.
 
-| Target                                              | Entry                                                                                                                                                                                                                                                                                                       |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Desktop development (`managed-web` or `native`)     | [Supervised Electron and registration reuse](acceptance-desktop.md)                                                                                                                                                                                                                                         |
-| Browser development, Hosted Web or `pc-app-tunnel`  | [Web origins and PC approval](acceptance-web.md)                                                                                                                                                                                                                                                            |
-| Local package, Catalog install, update or uninstall | [Installed App checks](acceptance-installed.md)                                                                                                                                                                                                                                                             |
-| Android (`mobile`)                                  | Use the App's declared `local_development.mobile.command` via `pnpm exec nimi-app dev --platform mobile`. Exercise the action on the device. For official Realm, check the system browser returns through the registered HTTPS App Link. A private-use scheme covers only explicit local Realm development. |
+| Target | Entry |
+| --- | --- |
+| Desktop development (`managed-web` or `native`) | [Supervised Electron and registration reuse](acceptance-desktop.md) |
+| Browser development, Hosted Web or `pc-app-tunnel` | [Web origins and PC approval](acceptance-web.md) |
+| Local package, Catalog install, update or uninstall | [Installed App checks](acceptance-installed.md) |
+| Android (`mobile`) | Use the App's declared `local_development.mobile.command` via `pnpm exec nimi-app dev --platform mobile`. Exercise the action on the device. For official Realm, check the system browser returns through the registered HTTPS App Link. A private-use scheme covers only explicit local Realm development. |
 
 Use installed Nimi with official Realm for ordinary App work, source Nimi with official Realm for platform contributions and local Realm for explicit integration work. Run one Runtime at a time. Quit it before switching installations or Realm. Desktop development uses the active Home. Web and mobile `--realm local` select the App's declared local inputs and preserve the primary Runtime boundary.
 

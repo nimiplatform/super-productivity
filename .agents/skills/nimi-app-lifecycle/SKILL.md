@@ -11,19 +11,19 @@ Start with the requested user outcome, the App's own instructions and its actual
 
 Read only the applicable guide. For an audit or plan, deliver evidence and a proposal. When implementation is also authorized, continue without asking for the same approval. On resumption, retain user decisions and recheck assumptions affected by new evidence.
 
-| Task                                                                                        | Guide                                                  |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Decide whether to integrate, estimate effort or compare capability fit                      | [Audit](references/audit.md)                           |
-| Start a new project                                                                         | [Create](references/create.md)                         |
-| Integrate an existing App or change carriers, model slots, shell, tunnel or loopback bridge | [Adapt](references/adapt.md)                           |
-| Investigate a missing capability or a broken public call                                    | [Platform gaps](references/platform-gaps.md)           |
-| Refresh managed guidance, migrate a manifest or change dependencies and local packages      | [Platform upgrade](references/upgrade-platform.md)     |
-| Bring changes from an upstream project into a fork                                          | [Upstream sync](references/sync-upstream.md)           |
-| Write the App introduction shown in Home                                                    | [Introduction](references/introduction.md)             |
-| Declare audience, content, AI output and data handling                                      | [Safety declaration](references/safety-declaration.md) |
-| Verify a user journey, install or update                                                    | [Acceptance](references/acceptance.md)                 |
-| Prepare a GitHub Release or Registry submission                                             | [Release](references/release.md)                       |
-| Prepare storefront artwork and localized presentation                                       | [Storefront](references/storefront.md)                 |
+| Task | Guide |
+| --- | --- |
+| Decide whether to integrate, estimate effort or compare capability fit | [Audit](references/audit.md) |
+| Start a new project | [Create](references/create.md) |
+| Integrate an existing App or change carriers, model slots, shell, tunnel or loopback bridge | [Adapt](references/adapt.md) |
+| Investigate a missing capability or a broken public call | [Platform gaps](references/platform-gaps.md) |
+| Refresh managed guidance, migrate a manifest or change dependencies and local packages | [Platform upgrade](references/upgrade-platform.md) |
+| Bring changes from an upstream project into a fork | [Upstream sync](references/sync-upstream.md) |
+| Write the App introduction shown in Home | [Introduction](references/introduction.md) |
+| Declare audience, content, AI output and data handling | [Safety declaration](references/safety-declaration.md) |
+| Verify a user journey, install or update | [Acceptance](references/acceptance.md) |
+| Prepare a GitHub Release or Registry submission | [Release](references/release.md) |
+| Prepare storefront artwork and localized presentation | [Storefront](references/storefront.md) |
 
 ## Keep the App in control
 

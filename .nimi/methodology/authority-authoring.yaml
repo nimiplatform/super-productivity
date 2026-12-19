@@ -3,7 +3,7 @@ id: nimicoding.authority-authoring
 purpose: Author authority and navigate code.
 authority_boundary:
   canonical_root: .nimi/spec
-  sources: ['*.authority.yaml', '*.authority.md']
+  sources: ["*.authority.yaml", "*.authority.md"]
   rule: Project owns meaning; .nimi/local/** is derived, never authority.
   result_boundary: Outputs cover declared scope only (never selection, absence proof, semantic judgment, implementation conformance, task context, or completion); refused/missing/partial results block only dependent decisions without guessing or fallback.
   AI_inputs: [this_guide, task_authority, bounded_authority_or_code_query, diagnostics]
@@ -32,13 +32,12 @@ implementation_navigation:
   code_to_authority: pnpm exec nimicoding code authority --repo <root> --source <tracked-path> --max-files <n> --max-bytes <n>
   audit: pnpm exec nimicoding code authority --repo <root> --audit --max-files <n> --max-bytes <n>
   context: pnpm exec nimicoding code context <ts-or-tsx-path> --repo <root> --symbol <top-level-identifier> --tsconfig <path> --max-bytes <n>
-  languages:
-    { slash: [TypeScript, TSX, Go, Rust], hash: [Python], context: [TypeScript, TSX] }
+  languages: {slash: [TypeScript, TSX, Go, Rust], hash: [Python], context: [TypeScript, TSX]}
   markers:
-    authority_slash: '// @nimi-authority: <exact-id>'
-    deprecated_slash: '// @nimi-deprecated: <same-exact-id>'
-    authority_python: '# @nimi-authority: <exact-id>'
-    deprecated_python: '# @nimi-deprecated: <same-exact-id>'
+    authority_slash: "// @nimi-authority: <exact-id>"
+    deprecated_slash: "// @nimi-deprecated: <same-exact-id>"
+    authority_python: "# @nimi-authority: <exact-id>"
+    deprecated_python: "# @nimi-deprecated: <same-exact-id>"
   rule: For new/changed authority-governed features, optional standalone physical lines at key semantic owners (comment context unparsed); deprecate on authority/failure evidence, remove on hard cut.
   boundary: Markers report locations/lifecycle (unannotated unevaluated); TS/TSX context is root-direct static outbound only.
 
@@ -53,16 +52,7 @@ source_profiles:
     shape: Closed nimicoding.authority/v2 container (optional owner/scope, units).
     defaults: owner/rule scope inherit (unit overrides; no scope on definitions); active lifecycle and empty relations optional; removed reason required.
     format: nimicoding.authority/v2_only_without_legacy_migration_or_history_input
-  markdown:
-    {
-      shape: 'One unit/file, front matter, plain H1, one plain line/section.',
-      sections:
-        {
-          active_definition: [Meaning],
-          active_rule: [Statement, Condition, Failure],
-          removed_unit: [Removal reason],
-        },
-    }
+  markdown: {shape: "One unit/file, front matter, plain H1, one plain line/section.", sections: {active_definition: [Meaning], active_rule: [Statement, Condition, Failure], removed_unit: [Removal reason]}}
   shared_text_rule: Non-empty trimmed single-line Unicode.
 
 common_fields:
@@ -70,26 +60,9 @@ common_fields:
   owner: Lower-case dotted accountable owner.
 
 unit_shapes:
-  active_definition:
-    {
-      required: [id, kind, title, meaning],
-      fixed: { kind: definition, lifecycle: active },
-      forbidden: [modality, scope, statement, condition, failure, reason],
-    }
-  active_rule:
-    {
-      required: [id, kind, title, modality, statement, condition, failure],
-      fixed: { kind: rule, lifecycle: active },
-      fields: 'modality: must|must_not; scope: unique list/default; condition: actual (Always. if unconditional); failure: observable, no fallback.',
-      forbidden: [meaning, reason],
-    }
-  removed_tombstone:
-    {
-      required: [id, kind, lifecycle, title, reason],
-      fixed: { lifecycle: removed },
-      boundary: 'Optional lineage record; keep kind, state removal reason.',
-      forbidden: [meaning, modality, scope, statement, condition, failure],
-    }
+  active_definition: {required: [id, kind, title, meaning], fixed: {kind: definition, lifecycle: active}, forbidden: [modality, scope, statement, condition, failure, reason]}
+  active_rule: {required: [id, kind, title, modality, statement, condition, failure], fixed: {kind: rule, lifecycle: active}, fields: "modality: must|must_not; scope: unique list/default; condition: actual (Always. if unconditional); failure: observable, no fallback.", forbidden: [meaning, reason]}
+  removed_tombstone: {required: [id, kind, lifecycle, title, reason], fixed: {lifecycle: removed}, boundary: "Optional lineage record; keep kind, state removal reason.", forbidden: [meaning, modality, scope, statement, condition, failure]}
 
 relation_rules:
   applies_to: Active rules target 1+ active definitions only.

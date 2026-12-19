@@ -3,6 +3,9 @@ node_modules
 # Vendored documentation tooling
 docs/public/.meta
 .agents/skills/diataxis/
+.agents/skills/nimi-app-lifecycle/
+.nimi/methodology/
+AGENTS.md
 .idea
 .vscode
 *.env
