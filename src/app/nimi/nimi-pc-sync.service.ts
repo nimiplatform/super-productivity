@@ -86,7 +86,12 @@ export class NimiPcSyncService {
    * Nimi PC Runtime storage (`super-productivity/v1/backup.json`, overflowing
    * payloads over 200 KiB into managed assets).
    */
-  async saveToNimiPc(): Promise<NimiSyncActionResult> {
+  async saveToNimiPc(options?: {
+    readonly forceOverwrite?: boolean;
+  }): Promise<NimiSyncActionResult> {
+    const expectedRemoteSha256 = this._sessionService.remoteBackupChecked()
+      ? (this._sessionService.remoteBackupMeta()?.sha256 ?? null)
+      : null;
     const result = await executeSaveBackupToNimiPc({
       requireRuntime: (opts) =>
         guardNimiAction({
@@ -103,6 +108,12 @@ export class NimiPcSyncService {
         >,
       appVersion: environment.version,
       overflowThresholdBytes: NIMI_JSON_OVERFLOW_BYTES,
+      expectedRemoteSha256,
+      forceOverwrite: options?.forceOverwrite,
+      onConflict: (remoteMeta) => {
+        this._sessionService.remoteBackupChecked.set(true);
+        this._sessionService.remoteBackupMeta.set(remoteMeta);
+      },
       onSaved: (savedMeta) => {
         this._sessionService.remoteBackupChecked.set(true);
         this._sessionService.remoteBackupMeta.set(savedMeta);
@@ -113,10 +124,17 @@ export class NimiPcSyncService {
     if (result.ok && result.meta) {
       this._snackService.open({
         type: 'SUCCESS',
-        msg: `Saved backup to Nimi PC (${result.meta.summary.taskCount} tasks, ${Math.max(1, Math.round(result.meta.sizeBytes / 1024))} KiB).`,
+        msg: result.conflictCopyPath
+          ? `Saved backup to Nimi PC (${result.meta.summary.taskCount} tasks) and preserved previous remote copy.`
+          : `Saved backup to Nimi PC (${result.meta.summary.taskCount} tasks, ${Math.max(1, Math.round(result.meta.sizeBytes / 1024))} KiB).`,
         isSkipTranslate: true,
       });
-    } else if (!result.ok && !result.connectionRequired && result.message) {
+    } else if (
+      !result.ok &&
+      !result.connectionRequired &&
+      !result.conflict &&
+      result.message
+    ) {
       this._snackService.open({
         type: 'ERROR',
         msg: result.message,

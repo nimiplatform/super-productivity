@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   CUSTOM_ELEMENTS_SCHEMA,
+  effect,
   inject,
   OnDestroy,
   OnInit,
@@ -29,6 +30,7 @@ import type {
   SuggestedSubtask,
 } from '../nimi-ai-coach.core';
 import { NimiAiCoachService, type CoachWorkspaceSummary } from '../nimi-ai-coach.service';
+import { NimiSessionService } from '../nimi-session.service';
 
 interface SelectableSubtask extends SuggestedSubtask {
   selected: boolean;
@@ -63,8 +65,10 @@ interface SelectableSubtask extends SuggestedSubtask {
 export class DialogNimiCoachComponent implements OnInit, OnDestroy {
   private readonly _coachService = inject(NimiAiCoachService);
   private readonly _snackService = inject(SnackService);
+  private readonly _sessionService = inject(NimiSessionService);
 
   private _activeAbort: AbortController | null = null;
+  private _lastObservedViewKey: string | null = this._sessionService.state().viewKey;
 
   readonly workspace = signal<CoachWorkspaceSummary | null>(null);
   readonly undoneTasks = signal<readonly CoachTaskSnapshot[]>([]);
@@ -88,6 +92,25 @@ export class DialogNimiCoachComponent implements OnInit, OnDestroy {
   // Tab 3: Evening Reflection
   readonly reflectionNote = signal<string>('');
   readonly reflectionMarkdown = signal<string>('');
+
+  constructor() {
+    effect(() => {
+      const state = this._sessionService.state();
+      const prevViewKey = this._lastObservedViewKey;
+      const nextViewKey = state.viewKey;
+      const accountChangedOrCleared = prevViewKey !== null && prevViewKey !== nextViewKey;
+      this._lastObservedViewKey = nextViewKey;
+
+      if (state.revokedReason !== null || accountChangedOrCleared) {
+        this.stopStreaming();
+        this.breakdownStreamPreview.set('');
+        this.suggestedSubtasks.set([]);
+        this.planStreamPreview.set('');
+        this.dailyPlan.set(null);
+        this.reflectionMarkdown.set('');
+      }
+    });
+  }
 
   async ngOnInit(): Promise<void> {
     await this.refreshWorkspace();
@@ -147,7 +170,17 @@ export class DialogNimiCoachComponent implements OnInit, OnDestroy {
           this.breakdownStreamPreview.set(full);
         },
       });
-      if (result.connectionRequired || result.cancelled) {
+      if (result.connectionRequired) {
+        this.breakdownStreamPreview.set('');
+        return;
+      }
+      if (result.cancelled) {
+        this.breakdownStreamPreview.set('');
+        if (result.cancelReason !== 'user-cancelled') {
+          this.errorMessage.set(
+            'AI task suggestion was cancelled because the session disconnected or changed.',
+          );
+        }
         return;
       }
       if (!result.ok) {
@@ -224,7 +257,17 @@ export class DialogNimiCoachComponent implements OnInit, OnDestroy {
           this.planStreamPreview.set(full);
         },
       });
-      if (result.connectionRequired || result.cancelled) {
+      if (result.connectionRequired) {
+        this.planStreamPreview.set('');
+        return;
+      }
+      if (result.cancelled) {
+        this.planStreamPreview.set('');
+        if (result.cancelReason !== 'user-cancelled') {
+          this.errorMessage.set(
+            'AI planning was cancelled because the session disconnected or changed.',
+          );
+        }
         return;
       }
       if (!result.ok) {
@@ -292,7 +335,17 @@ export class DialogNimiCoachComponent implements OnInit, OnDestroy {
           this.reflectionMarkdown.set(full);
         },
       });
-      if (result.connectionRequired || result.cancelled) {
+      if (result.connectionRequired) {
+        this.reflectionMarkdown.set('');
+        return;
+      }
+      if (result.cancelled) {
+        if (result.cancelReason !== 'user-cancelled') {
+          this.reflectionMarkdown.set('');
+          this.errorMessage.set(
+            'AI reflection was cancelled because the session disconnected or changed.',
+          );
+        }
         return;
       }
       if (!result.ok) {

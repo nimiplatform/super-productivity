@@ -49,6 +49,7 @@ export interface CoachStreamResult {
   readonly text: string;
   readonly connectionRequired?: boolean;
   readonly cancelled?: boolean;
+  readonly cancelReason?: string;
   readonly errorMessage?: string;
   readonly reasonCode?: string;
 }
@@ -75,9 +76,9 @@ export interface StreamCoachTurnInput {
  *   Nimi Center opens to guide the user.
  * - Wires both caller `AbortSignal` and `scope.signal` to `stream.cancel()`.
  */
-export async function streamCoachTurn(
+export const streamCoachTurn = async (
   input: StreamCoachTurnInput,
-): Promise<CoachStreamResult> {
+): Promise<CoachStreamResult> => {
   const guard = await input.requireRuntime({
     feature: input.feature,
     action: 'ai',
@@ -100,46 +101,109 @@ export async function streamCoachTurn(
   }
 
   const scope = guard.scope;
+  const resolveAbortReason = (): string => {
+    const raw = input.signal?.aborted ? input.signal.reason : scope.signal.reason;
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : 'cancelled';
+  };
   if (input.signal?.aborted || scope.signal.aborted) {
     return {
       ok: false,
       text: '',
       cancelled: true,
+      cancelReason: resolveAbortReason(),
     };
   }
 
   let accumulated = '';
   let cancelled = false;
+  let cancelReason: string | undefined;
   let cancelStream: (() => Promise<void>) | null = null;
+  let streamCancelInvoked = false;
+  let resolveAborted!: () => void;
+  const abortedPromise = new Promise<'aborted'>((resolve) => {
+    resolveAborted = () => resolve('aborted');
+  });
+
+  const invokeStreamCancelOnce = (): void => {
+    if (streamCancelInvoked || !cancelStream) {
+      return;
+    }
+    streamCancelInvoked = true;
+    void cancelStream().catch(() => undefined);
+  };
 
   const triggerCancel = (): void => {
+    if (cancelled) {
+      return;
+    }
     cancelled = true;
-    void cancelStream?.().catch(() => undefined);
+    cancelReason = resolveAbortReason();
+    resolveAborted();
+    invokeStreamCancelOnce();
   };
 
   input.signal?.addEventListener('abort', triggerCancel, { once: true });
   scope.signal.addEventListener('abort', triggerCancel, { once: true });
 
   try {
-    const stream = await scope.client.ai.text.streamTurn({
+    const streamPromise = scope.client.ai.text.streamTurn({
       selection: { slotId: COACH_SLOT_ID },
       messages: [...input.messages],
       temperature: input.temperature ?? 0.35,
       maxTokens: input.maxTokens ?? 1200,
     });
+    const streamOrAbort = await Promise.race([streamPromise, abortedPromise]);
+    if (
+      streamOrAbort === 'aborted' ||
+      cancelled ||
+      input.signal?.aborted ||
+      scope.signal.aborted
+    ) {
+      // Ensure late-resolving stream is cancelled so no remote generation leaks.
+      void streamPromise.then((lateStream) => lateStream.cancel()).catch(() => undefined);
+      return {
+        ok: false,
+        text: accumulated,
+        cancelled: true,
+        cancelReason: cancelReason ?? resolveAbortReason(),
+      };
+    }
+
+    const stream = streamOrAbort;
     cancelStream = () => stream.cancel();
 
     if (cancelled || input.signal?.aborted || scope.signal.aborted) {
-      await stream.cancel().catch(() => undefined);
-      return { ok: false, text: accumulated, cancelled: true };
+      invokeStreamCancelOnce();
+      return {
+        ok: false,
+        text: accumulated,
+        cancelled: true,
+        cancelReason: cancelReason ?? resolveAbortReason(),
+      };
     }
 
     let sawTerminal = false;
-    for await (const event of stream) {
-      if (cancelled || input.signal?.aborted || scope.signal.aborted) {
-        await stream.cancel().catch(() => undefined);
-        return { ok: false, text: accumulated, cancelled: true };
+    const iterator = stream[Symbol.asyncIterator]();
+    while (true) {
+      const nextOrAbort = await Promise.race([iterator.next(), abortedPromise]);
+      if (
+        nextOrAbort === 'aborted' ||
+        cancelled ||
+        input.signal?.aborted ||
+        scope.signal.aborted
+      ) {
+        invokeStreamCancelOnce();
+        return {
+          ok: false,
+          text: accumulated,
+          cancelled: true,
+          cancelReason: cancelReason ?? resolveAbortReason(),
+        };
       }
+      if (nextOrAbort.done) {
+        break;
+      }
+      const event = nextOrAbort.value;
       if (event.type === 'delta') {
         accumulated += event.text;
         input.onDelta?.(event.text, accumulated);
@@ -171,7 +235,12 @@ export async function streamCoachTurn(
     return { ok: true, text: accumulated.trim() };
   } catch (error) {
     if (cancelled || input.signal?.aborted || scope.signal.aborted) {
-      return { ok: false, text: accumulated, cancelled: true };
+      return {
+        ok: false,
+        text: accumulated,
+        cancelled: true,
+        cancelReason: cancelReason ?? resolveAbortReason(),
+      };
     }
     const message = error instanceof Error ? error.message : 'AI Coach execution failed.';
     return {
@@ -183,14 +252,14 @@ export async function streamCoachTurn(
     input.signal?.removeEventListener('abort', triggerCancel);
     scope.signal.removeEventListener('abort', triggerCancel);
   }
-}
+};
 
-export function buildTaskBreakdownMessages(params: {
+export const buildTaskBreakdownMessages = (params: {
   readonly taskTitle: string;
   readonly notes?: string;
   readonly existingSubtasks?: readonly string[];
   readonly extraContext?: string;
-}): readonly NimiLocalAppTextMessage[] {
+}): readonly NimiLocalAppTextMessage[] => {
   const details: string[] = [`Task: ${params.taskTitle.trim()}`];
   if (params.notes?.trim()) {
     details.push(`Notes: ${params.notes.trim().slice(0, 600)}`);
@@ -219,9 +288,9 @@ export function buildTaskBreakdownMessages(params: {
       text: details.join('\n'),
     },
   ];
-}
+};
 
-export function parseSuggestedSubtasks(rawText: string): SuggestedSubtask[] {
+export const parseSuggestedSubtasks = (rawText: string): SuggestedSubtask[] => {
   const jsonCandidate = extractJsonObjectText(rawText);
   if (jsonCandidate) {
     try {
@@ -282,15 +351,15 @@ export function parseSuggestedSubtasks(rawText: string): SuggestedSubtask[] {
     }
   }
   return results.slice(0, 12);
-}
+};
 
-export function buildDailyTimeboxMessages(params: {
+export const buildDailyTimeboxMessages = (params: {
   readonly todayDate: string;
   readonly availableHours: number;
   readonly startTime: string;
   readonly tasks: readonly CoachTaskSnapshot[];
   readonly focusGoal?: string;
-}): readonly NimiLocalAppTextMessage[] {
+}): readonly NimiLocalAppTextMessage[] => {
   const undone = params.tasks.filter((t) => !t.isDone).slice(0, 40);
   const taskLines = undone.map((t) => {
     const bucket = t.isToday ? 'TODAY' : 'BACKLOG';
@@ -326,12 +395,12 @@ export function buildDailyTimeboxMessages(params: {
       text: userLines.join('\n'),
     },
   ];
-}
+};
 
-export function parseDailyTimeboxPlan(
+export const parseDailyTimeboxPlan = (
   rawText: string,
   knownTaskIds: ReadonlySet<string>,
-): DailyTimeboxPlan {
+): DailyTimeboxPlan => {
   const jsonCandidate = extractJsonObjectText(rawText);
   if (jsonCandidate) {
     try {
@@ -403,13 +472,13 @@ export function parseDailyTimeboxPlan(
     coachNote: rawText.trim(),
     rawText,
   };
-}
+};
 
-export function buildEveningReflectionMessages(params: {
+export const buildEveningReflectionMessages = (params: {
   readonly todayDate: string;
   readonly tasks: readonly CoachTaskSnapshot[];
   readonly userNote?: string;
-}): readonly NimiLocalAppTextMessage[] {
+}): readonly NimiLocalAppTextMessage[] => {
   const completedToday = params.tasks.filter(
     (t) => t.isDone && (t.isToday || t.timeSpentTodayMinutes > 0),
   );
@@ -471,9 +540,9 @@ export function buildEveningReflectionMessages(params: {
       text: lines.join('\n'),
     },
   ];
-}
+};
 
-function extractJsonObjectText(raw: string): string | null {
+const extractJsonObjectText = (raw: string): string | null => {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/iu.exec(raw);
   const source = fenced ? fenced[1].trim() : raw.trim();
   const start = source.indexOf('{');
@@ -482,11 +551,11 @@ function extractJsonObjectText(raw: string): string | null {
     return null;
   }
   return source.slice(start, end + 1);
-}
+};
 
-function clampMinutes(value: number): number {
+const clampMinutes = (value: number): number => {
   if (!Number.isFinite(value) || value <= 0) {
     return 25;
   }
   return Math.max(5, Math.min(240, Math.round(value)));
-}
+};

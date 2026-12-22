@@ -16,6 +16,7 @@ import {
 } from '@angular/material/dialog';
 import { MatIcon } from '@angular/material/icon';
 import { MatProgressBar } from '@angular/material/progress-bar';
+import type { NimiBackupConflictSummary } from '../nimi-pc-sync.core';
 import { NimiPcSyncService, type LocalWorkspaceStats } from '../nimi-pc-sync.service';
 import { NimiSessionService } from '../nimi-session.service';
 
@@ -49,15 +50,20 @@ export class DialogNimiPcSyncComponent implements OnInit {
   readonly statusMessage = signal<string | null>(null);
   readonly errorMessage = signal<string | null>(null);
   readonly confirmRestorePending = signal(false);
+  readonly confirmSaveConflictPending = signal(false);
+  readonly saveConflictSummary = signal<NimiBackupConflictSummary | null>(null);
 
   private _lastObservedViewKey: string | null = this._sessionService.state().viewKey;
 
   constructor() {
     effect(() => {
-      const nextViewKey = this.sessionState().viewKey;
-      if (nextViewKey !== this._lastObservedViewKey) {
+      const state = this.sessionState();
+      const nextViewKey = state.viewKey;
+      if (nextViewKey !== this._lastObservedViewKey || state.revokedReason !== null) {
         this._lastObservedViewKey = nextViewKey;
         this.confirmRestorePending.set(false);
+        this.confirmSaveConflictPending.set(false);
+        this.saveConflictSummary.set(null);
         this.statusMessage.set(null);
       }
     });
@@ -112,22 +118,32 @@ export class DialogNimiPcSyncComponent implements OnInit {
     }
   }
 
-  async saveToNimiPc(): Promise<void> {
+  async saveToNimiPc(options?: { readonly forceOverwrite?: boolean }): Promise<void> {
     this.errorMessage.set(null);
     this.statusMessage.set(null);
     this.confirmRestorePending.set(false);
+    this.confirmSaveConflictPending.set(false);
+    this.saveConflictSummary.set(null);
     this.busy.set(true);
     try {
-      const res = await this._syncService.saveToNimiPc();
+      const res = await this._syncService.saveToNimiPc(options);
       if (res.connectionRequired) {
+        return;
+      }
+      if (res.conflict) {
+        this.confirmSaveConflictPending.set(true);
+        this.saveConflictSummary.set(res.conflictSummary ?? null);
         return;
       }
       if (!res.ok) {
         this.errorMessage.set(res.message ?? 'Save to Nimi PC failed.');
         return;
       }
+      const preservedNote = res.conflictCopyPath
+        ? ' Previous remote backup preserved under conflicts.'
+        : '';
       this.statusMessage.set(
-        `Backup saved to Nimi PC (${res.meta?.storageMode === 'asset-overflow' ? 'asset overflow >200 KiB' : 'inline JSON'}).`,
+        `Backup saved to Nimi PC (${res.meta?.storageMode === 'asset-overflow' ? 'asset overflow >200 KiB' : 'inline JSON'}).${preservedNote}`,
       );
       await this.refreshLocalStats();
     } finally {
@@ -136,6 +152,8 @@ export class DialogNimiPcSyncComponent implements OnInit {
   }
 
   requestRestoreFromNimiPc(): void {
+    this.confirmSaveConflictPending.set(false);
+    this.saveConflictSummary.set(null);
     const local = this.localStats();
     if (local?.hasLocalTasks && !this.confirmRestorePending()) {
       this.confirmRestorePending.set(true);

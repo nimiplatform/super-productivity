@@ -28,10 +28,12 @@ import {
   executeSaveBackupToNimiPc,
   inspectRemoteNimiBackup,
   NIMI_BACKUP_ASSET_PATH,
+  NIMI_BACKUP_CONFLICT_PREFIX,
   NIMI_BACKUP_JSON_PATH,
   normalizeNimiJsonValue,
   readBackupFromNimiPc,
   saveBackupToNimiPc,
+  summarizeBackupTaskConflicts,
   type NimiPcStorageSurface,
 } from '../../src/app/nimi/nimi-pc-sync.core';
 import {
@@ -987,6 +989,102 @@ describe('Nimi AI Productivity Coach (`coach` slot)', () => {
     expect(streamCancel).toHaveBeenCalled();
   });
 
+  it('immediately cancels hung AI task suggestions on disconnect/revocation without hanging or emitting post-abort deltas', async () => {
+    const scopeAbort = new AbortController();
+    let resolveLateStream!: (stream: {
+      cancel: () => Promise<void>;
+      [Symbol.asyncIterator]: () => AsyncIterator<never>;
+    }) => void;
+    const lateCancel = vi.fn(async () => undefined);
+    const streamTurn = vi.fn(
+      () =>
+        new Promise<{
+          cancel: () => Promise<void>;
+          [Symbol.asyncIterator]: () => AsyncIterator<never>;
+        }>((resolve) => {
+          resolveLateStream = resolve;
+        }),
+    );
+
+    const scope = {
+      viewKey: 'connection-1',
+      signal: scopeAbort.signal,
+      client: { ai: { text: { streamTurn } } },
+    } as unknown as NimiAppScope;
+
+    const deltas: string[] = [];
+    const pendingTurn = streamCoachTurn({
+      feature: 'AI Task Breakdown',
+      messages: buildTaskBreakdownMessages({ taskTitle: 'Ship release' }),
+      requireRuntime: async () => ({ ok: true as const, scope }),
+      onDelta: (d) => deltas.push(d),
+    });
+
+    // Wait a tick for streamTurn to be invoked, then revoke/disconnect while streamTurn is still hung
+    await Promise.resolve();
+    scopeAbort.abort('revoked');
+
+    const res = await pendingTurn;
+    expect(res.ok).toBe(false);
+    expect(res.cancelled).toBe(true);
+    expect(res.cancelReason).toBe('revoked');
+    expect(deltas).toHaveLength(0);
+
+    // When the stalled streamTurn promise eventually settles, it must be cancelled immediately
+    resolveLateStream({
+      cancel: lateCancel,
+      [Symbol.asyncIterator]: () => ({
+        next: async () => ({ done: true as const, value: undefined as never }),
+      }),
+    });
+    await Promise.resolve();
+    expect(lateCancel).toHaveBeenCalledTimes(1);
+
+    // Also test stalling mid-stream iterator cancelled via caller signal (session abort handler)
+    const callerAbort = new AbortController();
+    const midStreamCancel = vi.fn(async () => undefined);
+    let step = 0;
+    const stallingStreamTurn = vi.fn(async () => ({
+      cancel: midStreamCancel,
+      [Symbol.asyncIterator]: () => ({
+        next: () => {
+          if (step === 0) {
+            step += 1;
+            return Promise.resolve({
+              done: false as const,
+              value: { type: 'delta' as const, text: '{"subtasks":[' },
+            });
+          }
+          // Stall indefinitely until aborted
+          return new Promise<IteratorResult<{ type: 'delta'; text: string }>>(() => {});
+        },
+      }),
+    }));
+    const scope2 = {
+      viewKey: 'connection-2',
+      signal: new AbortController().signal,
+      client: { ai: { text: { streamTurn: stallingStreamTurn } } },
+    } as unknown as NimiAppScope;
+
+    const midDeltas: string[] = [];
+    const midPromise = streamCoachTurn({
+      feature: 'AI Task Breakdown',
+      messages: buildTaskBreakdownMessages({ taskTitle: 'Refactor' }),
+      signal: callerAbort.signal,
+      requireRuntime: async () => ({ ok: true as const, scope: scope2 }),
+      onDelta: (d) => {
+        midDeltas.push(d);
+        callerAbort.abort('transient-disconnect');
+      },
+    });
+    const midRes = await midPromise;
+    expect(midRes.ok).toBe(false);
+    expect(midRes.cancelled).toBe(true);
+    expect(midRes.cancelReason).toBe('transient-disconnect');
+    expect(midDeltas).toEqual(['{"subtasks":[']);
+    expect(midStreamCancel).toHaveBeenCalledTimes(1);
+  });
+
   it('handles terminal failed events and fallback bullet subtask parsing', async () => {
     const streamTurn = vi.fn(async () => ({
       cancel: async () => undefined,
@@ -1215,6 +1313,188 @@ describe('Nimi PC Storage (`super-productivity/v1/backup.json` + >200 KiB overfl
     await expect(readBackupFromNimiPc(mem.surface)).rejects.toThrow(
       /integrity mismatch/i,
     );
+  });
+
+  it('detects cross-device same-task backup conflicts without silent overwrite and preserves remote copy on explicit forceOverwrite recovery', async () => {
+    const mem = createMemoryStorage();
+    const connA = createFakeScope('connection-1');
+    (connA.scope as { client: unknown }).client = { storage: mem.surface };
+    const fake = createFakeShell(connA.scope, 'web-1-1');
+    const controller = new NimiSessionController({
+      getShell: () => fake.shell,
+      waitForShell: async () => fake.shell,
+    });
+    await controller.initPassive();
+
+    const baseBackup = {
+      timestamp: 1766044800000,
+      crossModelVersion: 4.5,
+      data: {
+        task: {
+          ids: ['tShared'],
+          entities: {
+            tShared: { id: 'tShared', title: 'Write launch notes', isDone: false },
+          },
+        },
+        project: { ids: ['INBOX_PROJECT'] },
+        tag: { ids: ['TODAY'] },
+      },
+    };
+    const deviceBSaved = {
+      ...baseBackup,
+      timestamp: 1766044900000,
+      data: {
+        ...baseBackup.data,
+        task: {
+          ids: ['tShared', 'tRemoteOnly'],
+          entities: {
+            tShared: {
+              id: 'tShared',
+              title: 'Write launch notes (Device B)',
+              isDone: true,
+            },
+            tRemoteOnly: {
+              id: 'tRemoteOnly',
+              title: 'Device B follow-up',
+              isDone: false,
+            },
+          },
+        },
+      },
+    };
+    const deviceALocal = {
+      ...baseBackup,
+      timestamp: 1766044950000,
+      data: {
+        ...baseBackup.data,
+        task: {
+          ids: ['tShared', 'tLocalOnly'],
+          entities: {
+            tShared: {
+              id: 'tShared',
+              title: 'Write launch notes (Device A)',
+              isDone: false,
+            },
+            tLocalOnly: {
+              id: 'tLocalOnly',
+              title: 'Device A task',
+              isDone: false,
+            },
+          },
+        },
+      },
+    };
+
+    const diff = summarizeBackupTaskConflicts(deviceALocal, deviceBSaved);
+    expect(diff.sameTaskConflictCount).toBe(1);
+    expect(diff.conflictingTaskTitles).toEqual(['Write launch notes (Device A)']);
+    expect(diff.localOnlyTaskCount).toBe(1);
+    expect(diff.remoteOnlyTaskCount).toBe(1);
+
+    // 1. Device A saves base v1
+    const saveV1 = await executeSaveBackupToNimiPc({
+      requireRuntime: async () => ({ ok: true as const, scope: connA.scope }),
+      getShell: () => fake.shell,
+      getSessionState: () => controller.state,
+      loadCompleteBackup: async () => baseBackup,
+      expectedRemoteSha256: null,
+    });
+    expect(saveV1.ok).toBe(true);
+    const v1Sha = saveV1.meta!.sha256;
+
+    // 2. Device B updates the same task on Nimi PC -> remote sha changes
+    const bMeta = await saveBackupToNimiPc(mem.surface, deviceBSaved);
+    expect(bMeta.sha256).not.toBe(v1Sha);
+
+    // 3. Device A tries to save with stale expectedRemoteSha256=v1Sha -> MUST fail closed with conflict!
+    const onConflict = vi.fn();
+    const conflictRes = await executeSaveBackupToNimiPc({
+      requireRuntime: async () => ({ ok: true as const, scope: connA.scope }),
+      getShell: () => fake.shell,
+      getSessionState: () => controller.state,
+      loadCompleteBackup: async () => deviceALocal,
+      expectedRemoteSha256: v1Sha,
+      onConflict,
+    });
+    expect(conflictRes.ok).toBe(false);
+    expect(conflictRes.conflict).toBe(true);
+    expect(conflictRes.conflictSummary?.sameTaskConflictCount).toBe(1);
+    expect(onConflict).toHaveBeenCalledTimes(1);
+
+    // Device B's remote backup MUST still be intact!
+    const remoteBeforeResolve = await readBackupFromNimiPc(mem.surface);
+    expect(remoteBeforeResolve.found).toBe(true);
+    if (remoteBeforeResolve.found) {
+      expect(remoteBeforeResolve.meta.sha256).toBe(bMeta.sha256);
+    }
+
+    // 4. Device A explicitly resolves via forceOverwrite -> preserves Device B copy under conflicts/ before saving A!
+    const forcedRes = await executeSaveBackupToNimiPc({
+      requireRuntime: async () => ({ ok: true as const, scope: connA.scope }),
+      getShell: () => fake.shell,
+      getSessionState: () => controller.state,
+      loadCompleteBackup: async () => deviceALocal,
+      expectedRemoteSha256: bMeta.sha256,
+      forceOverwrite: true,
+    });
+    expect(forcedRes.ok).toBe(true);
+    expect(forcedRes.conflictCopyPath).toBeDefined();
+    expect(forcedRes.conflictCopyPath?.startsWith(NIMI_BACKUP_CONFLICT_PREFIX)).toBe(
+      true,
+    );
+
+    // Preserved conflict copy contains Device B's full backup!
+    const preservedEntry = mem.assets.get(forcedRes.conflictCopyPath!);
+    expect(preservedEntry).toBeDefined();
+    const preservedJson = JSON.parse(new TextDecoder().decode(preservedEntry!.bytes)) as {
+      data: { task: { entities: Record<string, { title: string }> } };
+    };
+    expect(preservedJson.data.task.entities['tShared'].title).toBe(
+      'Write launch notes (Device B)',
+    );
+
+    // Active remote backup now holds Device A's backup
+    const remoteAfterResolve = await readBackupFromNimiPc(mem.surface);
+    expect(remoteAfterResolve.found).toBe(true);
+    if (remoteAfterResolve.found) {
+      const activeTasks = (
+        remoteAfterResolve.backup['data'] as {
+          task: { entities: Record<string, { title: string }> };
+        }
+      ).task.entities;
+      expect(activeTasks['tShared'].title).toBe('Write launch notes (Device A)');
+    }
+
+    // 5. Verify manual-disconnect via nimi:state-change clears caches & viewKey
+    const onClear = vi.fn();
+    const c2 = new NimiSessionController({
+      getShell: () => fake.shell,
+      waitForShell: async () => fake.shell,
+      onClearAuthCaches: onClear,
+    });
+    await c2.initPassive();
+    expect(c2.state.viewKey).toBe('web-1-1');
+    fake.dispatch('nimi:state-change', {
+      snapshot: {
+        identity: {
+          status: 'signed-in',
+          user: null,
+          viewKey: 'identity-1',
+          signal: new AbortController().signal,
+        },
+        runtime: { status: 'disconnected', reason: 'manual-disconnect' },
+        busy: 'none',
+        issue: null,
+        revoked: false,
+        view: null,
+      },
+    });
+    expect(c2.state.connected).toBe(false);
+    expect(c2.state.viewKey).toBeNull();
+    expect(onClear).toHaveBeenCalledTimes(1);
+
+    c2.dispose();
+    controller.dispose();
   });
 
   it('keeps UI non-intrusive: empty sibling <nimi-shell>, no status banners, no forced guest-import modals, and pill only in AI dialog', () => {

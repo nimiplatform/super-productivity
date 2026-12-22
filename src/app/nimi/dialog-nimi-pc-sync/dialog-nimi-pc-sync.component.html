@@ -73,6 +73,62 @@
     }
   </div>
 
+  @if (confirmSaveConflictPending()) {
+    <div
+      class="prompt-card warn"
+      role="alert"
+    >
+      <div class="card-heading">Cross-Device Backup Conflict</div>
+      <p class="card-sub">
+        A different backup was saved to Nimi PC from another session or device.
+        @if (saveConflictSummary(); as diff) {
+          @if (diff.sameTaskConflictCount > 0) {
+            <span>
+              {{ diff.sameTaskConflictCount }} task(s) differ on both devices ({{
+                diff.conflictingTaskTitles.join(', ')
+              }}).
+            </span>
+          }
+          @if (diff.localOnlyTaskCount > 0 || diff.remoteOnlyTaskCount > 0) {
+            <span>
+              Local-only tasks: {{ diff.localOnlyTaskCount }}, Nimi PC-only tasks:
+              {{ diff.remoteOnlyTaskCount }}.
+            </span>
+          }
+        }
+        Overwriting will preserve the previous Nimi PC backup under conflicts before
+        saving this device's copy.
+      </p>
+      <div class="prompt-actions">
+        <button
+          mat-flat-button
+          color="warn"
+          type="button"
+          [disabled]="busy()"
+          (click)="saveToNimiPc({ forceOverwrite: true })"
+        >
+          Overwrite Nimi PC (Keep Remote Copy)
+        </button>
+        <button
+          mat-stroked-button
+          color="accent"
+          type="button"
+          [disabled]="busy()"
+          (click)="requestRestoreFromNimiPc()"
+        >
+          Restore Nimi PC Version
+        </button>
+        <button
+          mat-stroked-button
+          type="button"
+          (click)="confirmSaveConflictPending.set(false)"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  }
+
   @if (confirmRestorePending()) {
     <div
       class="prompt-card warn"

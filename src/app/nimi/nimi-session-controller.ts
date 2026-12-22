@@ -185,7 +185,9 @@ export class NimiSessionController {
     const onReady = (): void => {
       const snapshot = shell.snapshot;
       if (snapshot?.revoked) {
-        this._handleRevoked(this._state.revokedReason ?? 'revoked');
+        this._handleRevoked(
+          this._state.revokedReason ?? snapshot.issue?.reasonCode ?? 'revoked',
+        );
         return;
       }
       const view = snapshot?.view;
@@ -268,7 +270,15 @@ export class NimiSessionController {
     rawScope: NimiAppScope | null | undefined,
     explicitViewKey: string | null,
     meta?: NimiScopeChangeMeta,
+    snapshotOverride?: NimiAppSessionSnapshot,
   ): void {
+    const activeSnapshot = snapshotOverride ?? shell?.snapshot;
+    if (activeSnapshot?.revoked && rawScope != null) {
+      this._handleRevoked(
+        this._state.revokedReason ?? activeSnapshot.issue?.reasonCode ?? 'revoked',
+      );
+      return;
+    }
     const scope = rawScope ?? null;
     const prevScope = this._state.scope;
     const prevViewKey = this._state.viewKey;
@@ -361,7 +371,9 @@ export class NimiSessionController {
 
   private _handleSnapshotStateChange(snapshot: NimiAppSessionSnapshot): void {
     if (snapshot.revoked) {
-      this._handleRevoked(this._state.revokedReason ?? 'revoked');
+      this._handleRevoked(
+        this._state.revokedReason ?? snapshot.issue?.reasonCode ?? 'revoked',
+      );
       return;
     }
     const signedOut =
@@ -369,13 +381,23 @@ export class NimiSessionController {
       (snapshot.runtime.status === 'disconnected' &&
         snapshot.runtime.reason === 'signed-out');
     if (!signedOut) {
+      const manualDisconnect =
+        snapshot.runtime.status === 'disconnected' &&
+        snapshot.runtime.reason === 'manual-disconnect';
       const view = snapshot.view;
       if (
         this._shell &&
         ((view?.scope ?? null) !== this._state.scope ||
-          (view && view.viewKey !== this._state.viewKey))
+          (view && view.viewKey !== this._state.viewKey) ||
+          (manualDisconnect && (this._state.viewKey !== null || this._state.connected)))
       ) {
-        this._applyScope(this._shell, view?.scope, view?.viewKey ?? null);
+        this._applyScope(
+          this._shell,
+          view?.scope,
+          view?.viewKey ?? null,
+          manualDisconnect ? { retained: false, reason: 'manual-disconnect' } : undefined,
+          snapshot,
+        );
       }
       return;
     }

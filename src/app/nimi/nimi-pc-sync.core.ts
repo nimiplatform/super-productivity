@@ -19,8 +19,16 @@ import {
 export const NIMI_BACKUP_JSON_PATH = 'super-productivity/v1/backup.json' as const;
 export const NIMI_BACKUP_ASSET_PATH =
   'super-productivity/v1/backup-payload.json' as const;
+export const NIMI_BACKUP_CONFLICT_PREFIX = 'super-productivity/v1/conflicts/' as const;
 export const NIMI_JSON_OVERFLOW_BYTES = 200 * 1024;
 const ASSET_WRITE_CHUNK_BYTES = 512 * 1024;
+
+export interface NimiBackupConflictSummary {
+  readonly sameTaskConflictCount: number;
+  readonly conflictingTaskTitles: readonly string[];
+  readonly localOnlyTaskCount: number;
+  readonly remoteOnlyTaskCount: number;
+}
 
 export interface NimiBackupSummary {
   readonly taskCount: number;
@@ -353,9 +361,115 @@ export const readBackupFromNimiPc = async (
   };
 };
 
+const extractTaskEntities = (
+  backup: Record<string, unknown>,
+): Record<string, Record<string, unknown>> => {
+  const data =
+    backup && typeof backup.data === 'object' && backup.data !== null
+      ? (backup.data as Record<string, unknown>)
+      : backup;
+  const taskState = data.task as
+    { entities?: Record<string, Record<string, unknown> | undefined> } | undefined;
+  const entities = taskState?.entities;
+  if (!entities || typeof entities !== 'object') {
+    return {};
+  }
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [id, entity] of Object.entries(entities)) {
+    if (entity && typeof entity === 'object') {
+      out[id] = entity;
+    }
+  }
+  return out;
+};
+
+const canonicalTaskFingerprint = (task: Record<string, unknown>): string =>
+  JSON.stringify({
+    title: task.title ?? '',
+    notes: task.notes ?? '',
+    isDone: Boolean(task.isDone),
+    timeEstimate: task.timeEstimate ?? 0,
+    timeSpent: task.timeSpent ?? 0,
+    dueDay: task.dueDay ?? null,
+    subTaskIds: Array.isArray(task.subTaskIds) ? task.subTaskIds : [],
+    tagIds: Array.isArray(task.tagIds) ? task.tagIds : [],
+    projectId: task.projectId ?? null,
+  });
+
+/**
+ * Compares two Super Productivity backups at the task-entity level so cross-device
+ * save conflicts can explicitly report same-task edits before overwriting.
+ */
+export const summarizeBackupTaskConflicts = (
+  localBackup: Record<string, unknown>,
+  remoteBackup: Record<string, unknown>,
+): NimiBackupConflictSummary => {
+  const localEntities = extractTaskEntities(localBackup);
+  const remoteEntities = extractTaskEntities(remoteBackup);
+  const conflictingTaskTitles: string[] = [];
+  let localOnlyTaskCount = 0;
+  let remoteOnlyTaskCount = 0;
+
+  for (const [id, localTask] of Object.entries(localEntities)) {
+    const remoteTask = remoteEntities[id];
+    if (!remoteTask) {
+      localOnlyTaskCount += 1;
+      continue;
+    }
+    if (canonicalTaskFingerprint(localTask) !== canonicalTaskFingerprint(remoteTask)) {
+      const title =
+        (typeof localTask.title === 'string' && localTask.title.trim()) ||
+        (typeof remoteTask.title === 'string' && remoteTask.title.trim()) ||
+        id;
+      conflictingTaskTitles.push(title);
+    }
+  }
+
+  for (const id of Object.keys(remoteEntities)) {
+    if (!localEntities[id]) {
+      remoteOnlyTaskCount += 1;
+    }
+  }
+
+  return {
+    sameTaskConflictCount: conflictingTaskTitles.length,
+    conflictingTaskTitles: conflictingTaskTitles.slice(0, 10),
+    localOnlyTaskCount,
+    remoteOnlyTaskCount,
+  };
+};
+
+/**
+ * Preserves the superseded remote backup under `super-productivity/v1/conflicts/`
+ * before an explicit conflict overwrite so cross-device task edits remain recoverable.
+ */
+export const preserveSupersededRemoteBackup = async (
+  storage: NimiPcStorageSurface,
+  remoteBackup: Record<string, unknown>,
+  remoteMeta: NimiRemoteBackupMeta,
+  now = new Date().toISOString(),
+): Promise<string> => {
+  const normalized = normalizeNimiJsonValue(remoteBackup);
+  const bytes = new TextEncoder().encode(JSON.stringify(normalized));
+  const sha = remoteMeta.sha256 || (await computePrefixedSha256(bytes));
+  const shortSha = sha.replace(/^sha256:/u, '').slice(0, 12) || 'backup';
+  const stamp = now.replace(/[^0-9]/gu, '').slice(0, 14);
+  const conflictPath = `${NIMI_BACKUP_CONFLICT_PREFIX}remote-${stamp}-${shortSha}.json`;
+  await storage.assets.write({
+    relativePath: conflictPath,
+    body: bytes.byteLength > ASSET_WRITE_CHUNK_BYTES ? asChunkedStream(bytes) : bytes,
+    mediaType: 'application/json',
+    overwrite: true,
+  });
+  return conflictPath;
+};
+
 export interface NimiSyncActionResult {
   readonly ok: boolean;
   readonly connectionRequired?: boolean;
+  readonly conflict?: boolean;
+  readonly conflictSummary?: NimiBackupConflictSummary;
+  readonly conflictCopyPath?: string;
   readonly remoteFound?: boolean;
   readonly meta?: NimiRemoteBackupMeta | null;
   readonly message?: string;
@@ -413,6 +527,12 @@ export const executeSaveBackupToNimiPc = async (
     readonly loadCompleteBackup: () => Promise<Record<string, unknown>>;
     readonly appVersion?: string;
     readonly overflowThresholdBytes?: number;
+    readonly expectedRemoteSha256?: string | null;
+    readonly forceOverwrite?: boolean;
+    readonly onConflict?: (
+      remoteMeta: NimiRemoteBackupMeta,
+      summary?: NimiBackupConflictSummary,
+    ) => void;
     readonly onSaved?: (meta: NimiRemoteBackupMeta) => void;
   },
 ): Promise<NimiSyncActionResult> => {
@@ -434,6 +554,63 @@ export const executeSaveBackupToNimiPc = async (
     if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
       return { ok: false, connectionRequired: true };
     }
+
+    if (deps.expectedRemoteSha256 !== undefined && !deps.forceOverwrite) {
+      const currentRemote = await inspectRemoteNimiBackup(guard.scope.client.storage);
+      if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
+        return { ok: false, connectionRequired: true };
+      }
+      if (currentRemote.found && currentRemote.sha256 !== deps.expectedRemoteSha256) {
+        let conflictSummary: NimiBackupConflictSummary | undefined;
+        try {
+          const remoteFull = await readBackupFromNimiPc(guard.scope.client.storage);
+          if (remoteFull.found) {
+            conflictSummary = summarizeBackupTaskConflicts(
+              completeBackup,
+              remoteFull.backup,
+            );
+          }
+        } catch {
+          // Best-effort task diff; conflict gate still fails closed.
+        }
+        if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
+          return { ok: false, connectionRequired: true };
+        }
+        deps.onConflict?.(currentRemote, conflictSummary);
+        return {
+          ok: false,
+          conflict: true,
+          ...(conflictSummary ? { conflictSummary } : {}),
+          remoteFound: true,
+          meta: currentRemote,
+          message:
+            'A different backup already exists on Nimi PC from another session or device. Choose to overwrite (preserving a remote conflict copy) or restore the Nimi PC backup instead.',
+        };
+      }
+    }
+
+    let conflictCopyPath: string | undefined;
+    if (deps.forceOverwrite) {
+      try {
+        const existingRemote = await readBackupFromNimiPc(guard.scope.client.storage);
+        if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
+          return { ok: false, connectionRequired: true };
+        }
+        if (existingRemote.found) {
+          conflictCopyPath = await preserveSupersededRemoteBackup(
+            guard.scope.client.storage,
+            existingRemote.backup,
+            existingRemote.meta,
+          );
+        }
+      } catch {
+        // If existing remote cannot be read/preserved, proceed with explicit overwrite only if scope is still valid.
+      }
+      if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
+        return { ok: false, connectionRequired: true };
+      }
+    }
+
     const savedMeta = await saveBackupToNimiPc(
       guard.scope.client.storage,
       completeBackup,
@@ -450,6 +627,7 @@ export const executeSaveBackupToNimiPc = async (
       ok: true,
       remoteFound: true,
       meta: savedMeta,
+      ...(conflictCopyPath ? { conflictCopyPath } : {}),
     };
   } catch (error) {
     const msg =
