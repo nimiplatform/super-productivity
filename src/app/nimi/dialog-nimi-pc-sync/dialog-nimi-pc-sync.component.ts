@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   inject,
   OnInit,
   signal,
@@ -48,6 +49,19 @@ export class DialogNimiPcSyncComponent implements OnInit {
   readonly statusMessage = signal<string | null>(null);
   readonly errorMessage = signal<string | null>(null);
   readonly confirmRestorePending = signal(false);
+
+  private _lastObservedViewKey: string | null = this._sessionService.state().viewKey;
+
+  constructor() {
+    effect(() => {
+      const nextViewKey = this.sessionState().viewKey;
+      if (nextViewKey !== this._lastObservedViewKey) {
+        this._lastObservedViewKey = nextViewKey;
+        this.confirmRestorePending.set(false);
+        this.statusMessage.set(null);
+      }
+    });
+  }
 
   readonly formattedRemoteSize = computed(() => {
     const meta = this.remoteMeta();

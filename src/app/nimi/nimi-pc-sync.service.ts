@@ -8,18 +8,21 @@ import { SnackService } from '../core/snack/snack.service';
 import { selectUnarchivedProjects } from '../features/project/store/project.selectors';
 import { TODAY_TAG } from '../features/tag/tag.const';
 import { selectAllTasks } from '../features/tasks/store/task.selectors';
+import { TaskService } from '../features/tasks/task.service';
 import { BackupService } from '../op-log/backup/backup.service';
 import type { AllModelConfig, AppDataComplete } from '../op-log/model/model-config';
 import type { CompleteBackup } from '../op-log/core/types/sync.types';
-import { guardNimiAction, isNimiConnectionRequiredResult } from './nimi-env';
+import { getActiveNimiShell, guardNimiAction } from './nimi-env';
 import {
-  inspectRemoteNimiBackup,
+  executeCheckRemoteNimiBackup,
+  executeRestoreBackupFromNimiPc,
+  executeSaveBackupToNimiPc,
   NIMI_JSON_OVERFLOW_BYTES,
-  readBackupFromNimiPc,
-  saveBackupToNimiPc,
-  type NimiRemoteBackupMeta,
+  type NimiSyncActionResult,
 } from './nimi-pc-sync.core';
 import { NimiSessionService } from './nimi-session.service';
+
+export type { NimiSyncActionResult };
 
 export interface LocalWorkspaceStats {
   readonly taskCount: number;
@@ -28,20 +31,13 @@ export interface LocalWorkspaceStats {
   readonly hasLocalTasks: boolean;
 }
 
-export interface NimiSyncActionResult {
-  readonly ok: boolean;
-  readonly connectionRequired?: boolean;
-  readonly remoteFound?: boolean;
-  readonly meta?: NimiRemoteBackupMeta | null;
-  readonly message?: string;
-}
-
 @Injectable({
   providedIn: 'root',
 })
 export class NimiPcSyncService {
   private readonly _backupService = inject(BackupService);
   private readonly _localDraftService = inject(LocalDraftService);
+  private readonly _taskService = inject(TaskService);
   private readonly _store = inject(Store);
   private readonly _snackService = inject(SnackService);
   private readonly _router = inject(Router);
@@ -68,33 +64,21 @@ export class NimiPcSyncService {
   async checkRemoteBackup(options?: {
     readonly silent?: boolean;
   }): Promise<NimiSyncActionResult> {
-    const guard = await guardNimiAction({
-      feature: 'Nimi PC Sync',
-      action: 'storage',
-      ...(options?.silent !== undefined ? { silent: options.silent } : {}),
+    return executeCheckRemoteNimiBackup({
+      silent: options?.silent,
+      requireRuntime: (opts) =>
+        guardNimiAction({
+          feature: opts.feature ?? 'Nimi PC Sync',
+          action: opts.action ?? 'storage',
+          ...(opts.silent !== undefined ? { silent: opts.silent } : {}),
+        }),
+      getShell: () => getActiveNimiShell(),
+      getSessionState: () => this._sessionService.state(),
+      onChecked: (meta) => {
+        this._sessionService.remoteBackupChecked.set(true);
+        this._sessionService.remoteBackupMeta.set(meta);
+      },
     });
-    if (!guard.ok) {
-      if (isNimiConnectionRequiredResult(guard)) {
-        return { ok: false, connectionRequired: true };
-      }
-      return { ok: false, message: 'Nimi PC storage is currently unavailable.' };
-    }
-
-    try {
-      const inspected = await inspectRemoteNimiBackup(guard.scope.client.storage);
-      this._sessionService.remoteBackupChecked.set(true);
-      this._sessionService.remoteBackupMeta.set(inspected.found ? inspected : null);
-
-      return {
-        ok: true,
-        remoteFound: inspected.found,
-        meta: inspected.found ? inspected : null,
-      };
-    } catch (error) {
-      const msg =
-        error instanceof Error ? error.message : 'Failed to inspect Nimi PC backup.';
-      return { ok: false, message: msg };
-    }
   }
 
   /**
@@ -103,53 +87,44 @@ export class NimiPcSyncService {
    * payloads over 200 KiB into managed assets).
    */
   async saveToNimiPc(): Promise<NimiSyncActionResult> {
-    const guard = await guardNimiAction({
-      feature: 'Save Backup to Nimi PC',
-      action: 'storage',
+    const result = await executeSaveBackupToNimiPc({
+      requireRuntime: (opts) =>
+        guardNimiAction({
+          feature: opts.feature ?? 'Save Backup to Nimi PC',
+          action: opts.action ?? 'storage',
+        }),
+      getShell: () => getActiveNimiShell(),
+      getSessionState: () => this._sessionService.state(),
+      flushTimer: () => this._taskService.flushAccumulatedTimeSpent(),
+      loadCompleteBackup: async () =>
+        (await this._backupService.loadCompleteBackup(true)) as unknown as Record<
+          string,
+          unknown
+        >,
+      appVersion: environment.version,
+      overflowThresholdBytes: NIMI_JSON_OVERFLOW_BYTES,
+      onSaved: (savedMeta) => {
+        this._sessionService.remoteBackupChecked.set(true);
+        this._sessionService.remoteBackupMeta.set(savedMeta);
+        this._sessionService.lastConfirmedSyncAt.set(savedMeta.savedAt);
+      },
     });
-    if (!guard.ok) {
-      if (isNimiConnectionRequiredResult(guard)) {
-        return { ok: false, connectionRequired: true };
-      }
-      return { ok: false, message: 'Nimi PC storage is currently unavailable.' };
-    }
 
-    try {
-      const completeBackup = await this._backupService.loadCompleteBackup(true);
-      const savedMeta = await saveBackupToNimiPc(
-        guard.scope.client.storage,
-        completeBackup as unknown as Record<string, unknown>,
-        {
-          appVersion: environment.version,
-          overflowThresholdBytes: NIMI_JSON_OVERFLOW_BYTES,
-        },
-      );
-
-      this._sessionService.remoteBackupChecked.set(true);
-      this._sessionService.remoteBackupMeta.set(savedMeta);
-      this._sessionService.lastConfirmedSyncAt.set(savedMeta.savedAt);
-
+    if (result.ok && result.meta) {
       this._snackService.open({
         type: 'SUCCESS',
-        msg: `Saved backup to Nimi PC (${savedMeta.summary.taskCount} tasks, ${Math.max(1, Math.round(savedMeta.sizeBytes / 1024))} KiB).`,
+        msg: `Saved backup to Nimi PC (${result.meta.summary.taskCount} tasks, ${Math.max(1, Math.round(result.meta.sizeBytes / 1024))} KiB).`,
         isSkipTranslate: true,
       });
-
-      return {
-        ok: true,
-        remoteFound: true,
-        meta: savedMeta,
-      };
-    } catch (error) {
-      const msg =
-        error instanceof Error ? error.message : 'Failed to save backup to Nimi PC.';
+    } else if (!result.ok && !result.connectionRequired && result.message) {
       this._snackService.open({
         type: 'ERROR',
-        msg,
+        msg: result.message,
         isSkipTranslate: true,
       });
-      return { ok: false, message: msg };
     }
+
+    return result;
   }
 
   /**
@@ -157,64 +132,49 @@ export class NimiPcSyncService {
    * it into Super Productivity's IndexedDB + NgRx store inline (no page reload).
    */
   async restoreFromNimiPc(): Promise<NimiSyncActionResult> {
-    const guard = await guardNimiAction({
-      feature: 'Restore Backup from Nimi PC',
-      action: 'storage',
-    });
-    if (!guard.ok) {
-      if (isNimiConnectionRequiredResult(guard)) {
-        return { ok: false, connectionRequired: true };
-      }
-      return { ok: false, message: 'Nimi PC storage is currently unavailable.' };
-    }
-
-    try {
-      const remote = await readBackupFromNimiPc(guard.scope.client.storage);
-      if (!remote.found) {
+    const result = await executeRestoreBackupFromNimiPc({
+      requireRuntime: (opts) =>
+        guardNimiAction({
+          feature: opts.feature ?? 'Restore Backup from Nimi PC',
+          action: opts.action ?? 'storage',
+        }),
+      getShell: () => getActiveNimiShell(),
+      getSessionState: () => this._sessionService.state(),
+      importCompleteBackup: async (backup) => {
+        await this._backupService.importCompleteBackup(
+          backup as unknown as AppDataComplete | CompleteBackup<AllModelConfig>,
+          true,
+          true,
+          true,
+        );
+        this._localDraftService.deleteAllDrafts();
+      },
+      onEmptyRemote: () => {
         this._sessionService.remoteBackupChecked.set(true);
         this._sessionService.remoteBackupMeta.set(null);
-        return {
-          ok: true,
-          remoteFound: false,
-          meta: null,
-          message: 'No backup found on your Nimi PC yet.',
-        };
-      }
+      },
+      onRestored: (meta) => {
+        this._sessionService.remoteBackupChecked.set(true);
+        this._sessionService.remoteBackupMeta.set(meta);
+        this._sessionService.lastConfirmedSyncAt.set(new Date().toISOString());
+      },
+    });
 
-      await this._backupService.importCompleteBackup(
-        remote.backup as unknown as AppDataComplete | CompleteBackup<AllModelConfig>,
-        true,
-        true,
-        true,
-      );
-      this._localDraftService.deleteAllDrafts();
-
-      this._sessionService.remoteBackupChecked.set(true);
-      this._sessionService.remoteBackupMeta.set(remote.meta);
-      this._sessionService.lastConfirmedSyncAt.set(new Date().toISOString());
-
+    if (result.ok && result.remoteFound && result.meta) {
       await this._router.navigate([`tag/${TODAY_TAG.id}/tasks`]);
-
       this._snackService.open({
         type: 'SUCCESS',
-        msg: `Restored ${remote.meta.summary.taskCount} tasks from Nimi PC backup.`,
+        msg: `Restored ${result.meta.summary.taskCount} tasks from Nimi PC backup.`,
         isSkipTranslate: true,
       });
-
-      return {
-        ok: true,
-        remoteFound: true,
-        meta: remote.meta,
-      };
-    } catch (error) {
-      const msg =
-        error instanceof Error ? error.message : 'Failed to restore backup from Nimi PC.';
+    } else if (!result.ok && !result.connectionRequired && result.message) {
       this._snackService.open({
         type: 'ERROR',
-        msg,
+        msg: result.message,
         isSkipTranslate: true,
       });
-      return { ok: false, message: msg };
     }
+
+    return result;
   }
 }

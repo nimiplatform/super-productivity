@@ -5,9 +5,6 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@nimiplatform/sdk': file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
-  '@nimiplatform/app-shell': file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
-  '@nimiplatform/app-tools': file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz
   app-builder-lib>minimatch: 10.2.5
   '@electron/asar>minimatch': 3.1.5
   '@angular/build>undici': 7.29.1
@@ -36,11 +33,11 @@ importers:
         specifier: ^0.45.5
         version: 0.45.10
       '@nimiplatform/app-shell':
-        specifier: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz
-        version: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz(@capacitor/app@8.1.2(@capacitor/core@8.7.1))(@capacitor/browser@8.0.5(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)
+        specifier: ^0.27.0
+        version: 0.27.0(@capacitor/app@8.1.2(@capacitor/core@8.7.1))(@capacitor/browser@8.0.5(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)
       '@nimiplatform/sdk':
-        specifier: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
-        version: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
+        specifier: ^0.27.0
+        version: 0.27.0
       '@noble/ciphers':
         specifier: ^2.4.0
         version: 2.5.0
@@ -217,8 +214,8 @@ importers:
         specifier: ^18.1.0
         version: 18.2.0(@angular/common@22.3.4(@angular/core@22.3.4(@angular/compiler@22.3.4)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.4(@angular/compiler@22.3.4)(rxjs@7.8.2)(zone.js@0.16.4))(@ngx-translate/core@18.2.0(@angular/common@22.3.4(@angular/core@22.3.4(@angular/compiler@22.3.4)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.4(@angular/compiler@22.3.4)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))
       '@nimiplatform/app-tools':
-        specifier: file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz
-        version: file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz(vite@8.3.8(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.1))
+        specifier: ^0.18.0
+        version: 0.18.0(vite@8.3.8(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.1))
       '@nimiplatform/nimi-coding':
         specifier: ^0.7.1
         version: 0.7.1
@@ -292,7 +289,7 @@ importers:
         specifier: ^18.0.10
         version: 18.0.10
       electron:
-        specifier: ^44.11.5
+        specifier: ^44.13.3
         version: 44.13.3
       electron-builder:
         specifier: ^26.16.1
@@ -3870,13 +3867,11 @@ packages:
       '@angular/core': '>=18'
       '@ngx-translate/core': '>=18.2.0'
 
-  '@nimiplatform/app-shell@file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz':
+  '@nimiplatform/app-shell@0.27.0':
     resolution:
       {
-        integrity: sha512-Xfvx7XuywThva75AvfTDIHuf0/+F0IwE0DiwAy/Ufpq0xQNg/vEer3vE1nUsqlJ7Uw4KkqugiLd4+FGIXSntiw==,
-        tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz,
+        integrity: sha512-GfgxBy+K8PnWoP33FNk7NvC4Wu6hCxp0okPSbXuPzp87uXPW5MhwiiPDHmF/+fBma5edhEevkyltQ785lC4YKA==,
       }
-    version: 0.26.0
     peerDependencies:
       '@capacitor/app': ^8.0.0
       '@capacitor/browser': ^8.0.0
@@ -3889,13 +3884,11 @@ packages:
       '@capacitor/core':
         optional: true
 
-  '@nimiplatform/app-tools@file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz':
+  '@nimiplatform/app-tools@0.18.0':
     resolution:
       {
-        integrity: sha512-0VQVawpfxmet1evzDMHMIo7iJsF1pg6Zxu5Q6ldmBge43rGxfgKNU6mIPW4nobDkIFm8oh2a2nbgsPLaBFBCGw==,
-        tarball: file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz,
+        integrity: sha512-mn2ZuM6rFlnnyn69udBeFaGmjcmbxC8msxUSVmCqfLimRFKI+1L2Ajuli1nfdWMkt4dK23qGsVg7D2zGYjERrw==,
       }
-    version: 0.17.0
     engines: { node: '>=24.24.0 <25.0.0' }
     hasBin: true
     peerDependencies:
@@ -3912,13 +3905,11 @@ packages:
     engines: { node: '>=24.0.0', pnpm: '>=10.0.0' }
     hasBin: true
 
-  '@nimiplatform/sdk@file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz':
+  '@nimiplatform/sdk@0.27.0':
     resolution:
       {
-        integrity: sha512-xeMi9emBWb2ypl9RFyMwLMbIAPg+uED9BiryJpaU3qVMNkN1DfWJlNk2zmq5dNJbkT2jFYcI92t4/ZP0B4Va7g==,
-        tarball: file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz,
+        integrity: sha512-LEeL+l//5Y86/9s/Wo6WKBGMgJ17wBy3IqM9mZBc/COE7BfaSvoTo5TVJcan2Z5alSgjJKIFkiaWkzaE8RPncg==,
       }
-    version: 0.26.0
     peerDependencies:
       '@grpc/grpc-js': ^1.14.4
     peerDependenciesMeta:
@@ -16113,9 +16104,9 @@ snapshots:
       '@ngx-translate/core': 18.2.0(@angular/common@22.3.4(@angular/core@22.3.4(@angular/compiler@22.3.4)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.4(@angular/compiler@22.3.4)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
       tslib: 2.9.1
 
-  '@nimiplatform/app-shell@file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz(@capacitor/app@8.1.2(@capacitor/core@8.7.1))(@capacitor/browser@8.0.5(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)':
+  '@nimiplatform/app-shell@0.27.0(@capacitor/app@8.1.2(@capacitor/core@8.7.1))(@capacitor/browser@8.0.5(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)':
     dependencies:
-      '@nimiplatform/sdk': file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz
+      '@nimiplatform/sdk': 0.27.0
     optionalDependencies:
       '@capacitor/app': 8.1.2(@capacitor/core@8.7.1)
       '@capacitor/browser': 8.0.5(@capacitor/core@8.7.1)
@@ -16123,7 +16114,7 @@ snapshots:
     transitivePeerDependencies:
       - '@grpc/grpc-js'
 
-  '@nimiplatform/app-tools@file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz(vite@8.3.8(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.1))':
+  '@nimiplatform/app-tools@0.18.0(vite@8.3.8(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.1))':
     dependencies:
       '@napi-rs/image': 1.16.1
       pngjs: 7.0.0
@@ -16138,7 +16129,7 @@ snapshots:
       typescript: 5.9.3
       yaml: 2.9.1
 
-  '@nimiplatform/sdk@file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz':
+  '@nimiplatform/sdk@0.27.0':
     dependencies:
       '@protobuf-ts/runtime': 2.11.1
 

@@ -295,9 +295,13 @@
               },
               "assets": [
                 "src/favicon.ico",
-                "src/assets",
+                {
+                  "glob": "**/*",
+                  "input": "src/assets",
+                  "output": "assets",
+                  "ignore": ["**/*.html"]
+                },
                 "src/manifest.json",
-                "src/static",
                 {
                   "glob": "types.ts",
                   "input": "packages/plugin-api/src",

@@ -1,9 +1,20 @@
-import type { NimiAppScope } from '@nimiplatform/app-shell';
+import {
+  isNimiConnectionRequiredResult,
+  type NimiAppScope,
+  type NimiRequireRuntimeOptions,
+  type NimiRequireRuntimeResult,
+  type NimiShellElement,
+} from '@nimiplatform/app-shell';
 import {
   isNimiStorageNotFoundError,
   type NimiLocalAppAssetsClient,
 } from '@nimiplatform/sdk/app';
 import type { NimiJsonValue } from '@nimiplatform/sdk/contracts';
+import {
+  isNimiScopeStale,
+  resolveStableViewKey,
+  type NimiScopeStalenessState,
+} from './nimi-session-controller';
 
 export const NIMI_BACKUP_JSON_PATH = 'super-productivity/v1/backup.json' as const;
 export const NIMI_BACKUP_ASSET_PATH =
@@ -340,4 +351,159 @@ export const readBackupFromNimiPc = async (
     meta,
     backup: parsed as Record<string, unknown>,
   };
+};
+
+export interface NimiSyncActionResult {
+  readonly ok: boolean;
+  readonly connectionRequired?: boolean;
+  readonly remoteFound?: boolean;
+  readonly meta?: NimiRemoteBackupMeta | null;
+  readonly message?: string;
+}
+
+export interface NimiPcSyncRuntimeDeps {
+  readonly requireRuntime: (
+    options: NimiRequireRuntimeOptions,
+  ) => Promise<NimiRequireRuntimeResult>;
+  readonly getShell: () => Pick<NimiShellElement, 'snapshot'> | null;
+  readonly getSessionState: () => NimiScopeStalenessState;
+}
+
+export const executeCheckRemoteNimiBackup = async (
+  deps: NimiPcSyncRuntimeDeps & {
+    readonly silent?: boolean;
+    readonly onChecked?: (meta: NimiRemoteBackupMeta | null) => void;
+  },
+): Promise<NimiSyncActionResult> => {
+  const guard = await deps.requireRuntime({
+    feature: 'Nimi PC Sync',
+    action: 'storage',
+    ...(deps.silent !== undefined ? { silent: deps.silent } : {}),
+  });
+  if (!guard.ok) {
+    if (isNimiConnectionRequiredResult(guard)) {
+      return { ok: false, connectionRequired: true };
+    }
+    return { ok: false, message: 'Nimi PC storage is currently unavailable.' };
+  }
+
+  const capturedViewKey = resolveStableViewKey(deps.getShell(), guard.scope);
+  try {
+    const inspected = await inspectRemoteNimiBackup(guard.scope.client.storage);
+    if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
+      return { ok: false, connectionRequired: true };
+    }
+    const meta = inspected.found ? inspected : null;
+    deps.onChecked?.(meta);
+    return {
+      ok: true,
+      remoteFound: inspected.found,
+      meta,
+    };
+  } catch (error) {
+    const msg =
+      error instanceof Error ? error.message : 'Failed to inspect Nimi PC backup.';
+    return { ok: false, message: msg };
+  }
+};
+
+export const executeSaveBackupToNimiPc = async (
+  deps: NimiPcSyncRuntimeDeps & {
+    readonly flushTimer?: () => void;
+    readonly loadCompleteBackup: () => Promise<Record<string, unknown>>;
+    readonly appVersion?: string;
+    readonly overflowThresholdBytes?: number;
+    readonly onSaved?: (meta: NimiRemoteBackupMeta) => void;
+  },
+): Promise<NimiSyncActionResult> => {
+  const guard = await deps.requireRuntime({
+    feature: 'Save Backup to Nimi PC',
+    action: 'storage',
+  });
+  if (!guard.ok) {
+    if (isNimiConnectionRequiredResult(guard)) {
+      return { ok: false, connectionRequired: true };
+    }
+    return { ok: false, message: 'Nimi PC storage is currently unavailable.' };
+  }
+
+  const capturedViewKey = resolveStableViewKey(deps.getShell(), guard.scope);
+  try {
+    deps.flushTimer?.();
+    const completeBackup = await deps.loadCompleteBackup();
+    if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
+      return { ok: false, connectionRequired: true };
+    }
+    const savedMeta = await saveBackupToNimiPc(
+      guard.scope.client.storage,
+      completeBackup,
+      {
+        appVersion: deps.appVersion,
+        overflowThresholdBytes: deps.overflowThresholdBytes ?? NIMI_JSON_OVERFLOW_BYTES,
+      },
+    );
+    if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
+      return { ok: false, connectionRequired: true };
+    }
+    deps.onSaved?.(savedMeta);
+    return {
+      ok: true,
+      remoteFound: true,
+      meta: savedMeta,
+    };
+  } catch (error) {
+    const msg =
+      error instanceof Error ? error.message : 'Failed to save backup to Nimi PC.';
+    return { ok: false, message: msg };
+  }
+};
+
+export const executeRestoreBackupFromNimiPc = async (
+  deps: NimiPcSyncRuntimeDeps & {
+    readonly importCompleteBackup: (backup: Record<string, unknown>) => Promise<void>;
+    readonly onEmptyRemote?: () => void;
+    readonly onRestored?: (meta: NimiRemoteBackupMeta) => void;
+  },
+): Promise<NimiSyncActionResult> => {
+  const guard = await deps.requireRuntime({
+    feature: 'Restore Backup from Nimi PC',
+    action: 'storage',
+  });
+  if (!guard.ok) {
+    if (isNimiConnectionRequiredResult(guard)) {
+      return { ok: false, connectionRequired: true };
+    }
+    return { ok: false, message: 'Nimi PC storage is currently unavailable.' };
+  }
+
+  const capturedViewKey = resolveStableViewKey(deps.getShell(), guard.scope);
+  try {
+    const remote = await readBackupFromNimiPc(guard.scope.client.storage);
+    if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
+      return { ok: false, connectionRequired: true };
+    }
+    if (!remote.found) {
+      deps.onEmptyRemote?.();
+      return {
+        ok: true,
+        remoteFound: false,
+        meta: null,
+        message: 'No backup found on your Nimi PC yet.',
+      };
+    }
+
+    await deps.importCompleteBackup(remote.backup);
+    if (!isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
+      deps.onRestored?.(remote.meta);
+    }
+    return {
+      ok: true,
+      remoteFound: true,
+      meta: remote.meta,
+    };
+  } catch (error) {
+    const msg =
+      error instanceof Error ? error.message : 'Failed to restore backup from Nimi PC.';
+    return { ok: false, message: msg };
+  }
 };

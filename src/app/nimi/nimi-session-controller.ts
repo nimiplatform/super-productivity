@@ -1,6 +1,7 @@
 import {
   isNimiSlotReady,
   type NimiAppScope,
+  type NimiAppSessionSnapshot,
   type NimiScopeChangeReason,
   type NimiShellElement,
   type NimiShellSlotState,
@@ -46,8 +47,73 @@ export const shouldClearNimiAuthCachesOnScopeClear = (
     detail?.retained === false ||
     detail?.reason === 'signed-out' ||
     detail?.reason === 'revoked' ||
-    detail?.reason === 'manual-disconnect'
+    detail?.reason === 'manual-disconnect' ||
+    detail?.reason === 'session-changed'
   );
+};
+
+/**
+ * Resolves the stable view key for an active or retained Nimi session.
+ *
+ * On Hosted Web, `scope.viewKey` is per-connection (`connection-1` -> `connection-2`
+ * across reconnects), while `detail.viewKey` and `shell.snapshot.webView.viewKey`
+ * carry the stable view key (`web-1-1`). Always prefer the stable view key so
+ * transient disconnects and recoveries never falsely trigger account-switch resets.
+ */
+export const resolveStableViewKey = (
+  shell: Pick<NimiShellElement, 'snapshot'> | null | undefined,
+  scope: Pick<NimiAppScope, 'viewKey'> | null | undefined,
+  explicitViewKey?: string | null,
+): string | null =>
+  explicitViewKey ?? shell?.snapshot?.webView?.viewKey ?? scope?.viewKey ?? null;
+
+export interface NimiScopeStalenessState {
+  readonly shellReady?: boolean;
+  readonly scope: Pick<NimiAppScope, 'viewKey'> | null;
+  readonly viewKey: string | null;
+  readonly revokedReason?: string | null;
+}
+
+/**
+ * Returns true if a captured scope is no longer valid for writing back
+ * account-scoped metadata or importing account-scoped remote state.
+ *
+ * Compares connection scopes against connection scopes (`activeState.scope`) and
+ * stable view keys against stable view keys (`activeState.viewKey`), so Hosted
+ * Web's distinct `scope.viewKey` (`connection-N`) vs `webView.viewKey` (`web-1-1`)
+ * namespaces never false-positive while genuine disconnects, revocations, or
+ * cross-account switches always fail closed.
+ */
+export const isNimiScopeStale = (
+  scope: Pick<NimiAppScope, 'signal' | 'viewKey'>,
+  activeState: NimiScopeStalenessState,
+  capturedStableViewKey?: string | null,
+): boolean => {
+  if (scope.signal.aborted) {
+    return true;
+  }
+  if (activeState.revokedReason) {
+    return true;
+  }
+  if (activeState.shellReady === true && activeState.scope === null) {
+    return true;
+  }
+  if (
+    activeState.scope !== null &&
+    activeState.scope !== scope &&
+    activeState.scope.viewKey !== scope.viewKey
+  ) {
+    return true;
+  }
+  if (
+    capturedStableViewKey !== undefined &&
+    capturedStableViewKey !== null &&
+    activeState.viewKey !== null &&
+    activeState.viewKey !== capturedStableViewKey
+  ) {
+    return true;
+  }
+  return false;
 };
 
 /**
@@ -116,15 +182,17 @@ export class NimiSessionController {
   }
 
   private _attachShell(shell: NimiShellElement): void {
+    const initialScope = shell.scope ?? null;
     if (this._shell === shell) {
-      this._applyScope(shell, shell.scope, shell.scope?.viewKey ?? null);
+      this._applyScope(shell, initialScope, resolveStableViewKey(shell, initialScope));
       return;
     }
     this._cleanupListeners?.();
     this._shell = shell;
 
     const onReady = (): void => {
-      this._applyScope(shell, shell.scope, shell.scope?.viewKey ?? null);
+      const readyScope = shell.scope ?? null;
+      this._applyScope(shell, readyScope, resolveStableViewKey(shell, readyScope));
     };
     const onScopeChange = (ev: Event): void => {
       const detail = (
@@ -165,12 +233,19 @@ export class NimiSessionController {
       const detail = (ev as CustomEvent<{ manual?: boolean; retained?: boolean }>).detail;
       this._handleDisconnected(detail);
     };
+    const onStateChange = (ev: Event): void => {
+      const detail = (ev as CustomEvent<{ snapshot?: NimiAppSessionSnapshot }>).detail;
+      if (detail?.snapshot) {
+        this._handleSnapshotStateChange(detail.snapshot);
+      }
+    };
 
     shell.addEventListener('nimi:ready', onReady);
     shell.addEventListener('nimi:scope-change', onScopeChange);
     shell.addEventListener('nimi:slot-change', onSlotChange);
     shell.addEventListener('nimi:revoked', onRevoked);
     shell.addEventListener('nimi:disconnected', onDisconnected);
+    shell.addEventListener('nimi:state-change', onStateChange);
 
     this._cleanupListeners = () => {
       shell.removeEventListener('nimi:ready', onReady);
@@ -178,27 +253,29 @@ export class NimiSessionController {
       shell.removeEventListener('nimi:slot-change', onSlotChange);
       shell.removeEventListener('nimi:revoked', onRevoked);
       shell.removeEventListener('nimi:disconnected', onDisconnected);
+      shell.removeEventListener('nimi:state-change', onStateChange);
     };
 
-    this._applyScope(shell, shell.scope, shell.scope?.viewKey ?? null);
+    this._applyScope(shell, initialScope, resolveStableViewKey(shell, initialScope));
   }
 
   private _applyScope(
     shell: NimiShellElement,
-    scope: NimiAppScope | null,
+    rawScope: NimiAppScope | null | undefined,
     explicitViewKey: string | null,
     meta?: NimiScopeChangeMeta,
   ): void {
+    const scope = rawScope ?? null;
     const prevScope = this._state.scope;
     const prevViewKey = this._state.viewKey;
     const clearOnNullScope =
       scope === null && shouldClearNimiAuthCachesOnScopeClear(meta);
     const nextViewKey =
       scope !== null
-        ? (scope.viewKey ?? explicitViewKey ?? null)
+        ? resolveStableViewKey(shell, scope, explicitViewKey)
         : clearOnNullScope
           ? null
-          : (explicitViewKey ?? prevViewKey ?? null);
+          : (explicitViewKey ?? shell?.snapshot?.webView?.viewKey ?? prevViewKey ?? null);
 
     const scopeCleared = prevScope !== null && scope === null;
     const accountSwitched =
@@ -224,7 +301,7 @@ export class NimiSessionController {
       scope !== null
         ? null
         : meta?.reason === 'revoked'
-          ? 'revoked'
+          ? (this._state.revokedReason ?? 'revoked')
           : clearOnNullScope
             ? null
             : this._state.revokedReason;
@@ -271,6 +348,33 @@ export class NimiSessionController {
       scope: null,
       coachSlotReady: false,
       revokedReason: reason,
+    };
+    this._deps.onStateChange?.(this._state);
+  }
+
+  private _handleSnapshotStateChange(snapshot: NimiAppSessionSnapshot): void {
+    const isExplicitSignOut =
+      snapshot.runtime.status === 'disconnected' &&
+      snapshot.runtime.reason === 'signed-out';
+    if (!isExplicitSignOut) {
+      return;
+    }
+    const hadSessionOrCaches =
+      this._state.connected || this._state.scope !== null || this._state.viewKey !== null;
+    if (hadSessionOrCaches) {
+      this._abortAll('signed-out');
+      this._deps.onClearAuthCaches?.();
+    }
+    if (!hadSessionOrCaches && this._state.revokedReason === null) {
+      return;
+    }
+    this._state = {
+      shellReady: this._state.shellReady,
+      connected: false,
+      viewKey: null,
+      scope: null,
+      coachSlotReady: false,
+      revokedReason: null,
     };
     this._deps.onStateChange?.(this._state);
   }

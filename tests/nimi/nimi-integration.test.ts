@@ -23,6 +23,9 @@ import {
 import { isNimiSlotConfigured } from '../../src/app/nimi/nimi-env';
 import {
   computePrefixedSha256,
+  executeCheckRemoteNimiBackup,
+  executeRestoreBackupFromNimiPc,
+  executeSaveBackupToNimiPc,
   inspectRemoteNimiBackup,
   NIMI_BACKUP_ASSET_PATH,
   NIMI_BACKUP_JSON_PATH,
@@ -32,15 +35,19 @@ import {
   type NimiPcStorageSurface,
 } from '../../src/app/nimi/nimi-pc-sync.core';
 import {
+  isNimiScopeStale,
   NimiSessionController,
+  resolveStableViewKey,
   shouldClearNimiAuthCachesOnScopeClear,
 } from '../../src/app/nimi/nimi-session-controller';
 
 const createFakeShell = (
   initialScope: NimiAppScope | null = null,
+  initialWebViewKey: string | null = null,
 ): {
   shell: NimiShellElement;
   setScope: (scope: NimiAppScope | null) => void;
+  setWebView: (viewKey: string | null, scope?: NimiAppScope | null) => void;
   setSlotState: (slotId: string, state: NimiShellSlotState | null) => void;
   dispatch: (name: string, detail?: unknown) => void;
   openCenter: ReturnType<typeof vi.fn>;
@@ -48,6 +55,12 @@ const createFakeShell = (
 } => {
   const target = new EventTarget();
   let currentScope = initialScope;
+  let currentWebView: {
+    readonly viewKey: string;
+    readonly scope: NimiAppScope | null;
+  } | null = initialWebViewKey
+    ? { viewKey: initialWebViewKey, scope: initialScope }
+    : null;
   const slots = new Map<string, NimiShellSlotState>();
   const openCenter = vi.fn();
   const requireRuntime = vi.fn();
@@ -55,6 +68,25 @@ const createFakeShell = (
   const shell = {
     get scope() {
       return currentScope;
+    },
+    get snapshot() {
+      return {
+        identity: currentScope
+          ? {
+              status: 'signed-in' as const,
+              user: null,
+              viewKey: currentWebView?.viewKey ?? currentScope.viewKey,
+              signal: currentScope.signal,
+            }
+          : { status: 'signed-out' as const },
+        runtime: currentScope
+          ? { status: 'connected' as const, scope: currentScope }
+          : { status: 'disconnected' as const },
+        busy: 'none' as const,
+        issue: null,
+        pendingRevocation: false,
+        webView: currentWebView,
+      };
     },
     getSlotState: (slotId: string) => slots.get(slotId) ?? null,
     openCenter,
@@ -68,6 +100,9 @@ const createFakeShell = (
     shell,
     setScope: (scope) => {
       currentScope = scope;
+    },
+    setWebView: (viewKey, scope = currentScope) => {
+      currentWebView = viewKey ? { viewKey, scope } : null;
     },
     setSlotState: (slotId, state) => {
       if (state === null) {
@@ -338,6 +373,333 @@ describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
         reason: 'manual-disconnect',
       }),
     ).toBe(true);
+    expect(
+      shouldClearNimiAuthCachesOnScopeClear({
+        reason: 'session-changed',
+      }),
+    ).toBe(true);
+
+    controller.dispose();
+  });
+
+  it('clears revocation state on explicit signed-out (via state-change or scope-change) and cleans up cross-account viewKey after transient disconnect', async () => {
+    const first = createFakeScope('account-a');
+    const second = createFakeScope('account-b');
+    const fake = createFakeShell(first.scope);
+    const onClearAuthCaches = vi.fn();
+    const abortSpy = vi.fn();
+
+    const controller = new NimiSessionController({
+      getShell: () => fake.shell,
+      waitForShell: async () => fake.shell,
+      onClearAuthCaches,
+    });
+    controller.registerAbortHandler(abortSpy);
+    await controller.initPassive();
+
+    // Transient disconnect keeps viewKey = 'account-a' and preserves auth caches
+    fake.setScope(null);
+    fake.dispatch('nimi:scope-change', {
+      scope: null,
+      viewKey: 'account-a',
+      retained: true,
+      reason: 'transient-disconnect',
+    });
+    expect(controller.state.viewKey).toBe('account-a');
+    expect(onClearAuthCaches).not.toHaveBeenCalled();
+
+    // Connecting as a different account clears previous account caches cleanly
+    fake.setScope(second.scope);
+    fake.dispatch('nimi:scope-change', {
+      scope: second.scope,
+      viewKey: 'account-b',
+      retained: false,
+      reason: 'connected',
+    });
+    expect(abortSpy).toHaveBeenCalledWith('account-switched');
+    expect(onClearAuthCaches).toHaveBeenCalledTimes(1);
+    expect(controller.state.viewKey).toBe('account-b');
+
+    // Revocation followed by nimi:scope-change(reason: 'revoked') preserves specific reasonCode
+    fake.setScope(null);
+    fake.dispatch('nimi:revoked', { reasonCode: 'RUNTIME_CLIENT_SOURCE_PAUSED' });
+    fake.dispatch('nimi:scope-change', {
+      scope: null,
+      viewKey: null,
+      retained: false,
+      reason: 'revoked',
+    });
+    expect(controller.state.revokedReason).toBe('RUNTIME_CLIENT_SOURCE_PAUSED');
+    expect(controller.state.viewKey).toBeNull();
+    expect(onClearAuthCaches).toHaveBeenCalledTimes(2);
+
+    // Explicit sign-out via nimi:state-change (even when scope/viewKey are already null) clears revocation
+    fake.dispatch('nimi:state-change', {
+      snapshot: {
+        identity: { status: 'signed-out' },
+        runtime: { status: 'disconnected', reason: 'signed-out' },
+        busy: 'none',
+        issue: null,
+        pendingRevocation: false,
+        webView: null,
+      },
+    });
+    expect(controller.state.revokedReason).toBeNull();
+    expect(controller.state.connected).toBe(false);
+    expect(controller.state.viewKey).toBeNull();
+
+    // Verify stale-scope detection blocks cross-account, revoked, disconnected-after-ready, or aborted writes
+    expect(
+      isNimiScopeStale(
+        first.scope,
+        { shellReady: true, scope: first.scope, viewKey: 'account-a' },
+        'account-a',
+      ),
+    ).toBe(false);
+    expect(
+      isNimiScopeStale(
+        first.scope,
+        { shellReady: false, scope: null, viewKey: null },
+        'account-a',
+      ),
+    ).toBe(false);
+    expect(
+      isNimiScopeStale(
+        first.scope,
+        { shellReady: true, scope: null, viewKey: null },
+        'account-a',
+      ),
+    ).toBe(true);
+    expect(
+      isNimiScopeStale(
+        first.scope,
+        {
+          shellReady: true,
+          scope: first.scope,
+          viewKey: 'account-a',
+          revokedReason: 'RUNTIME_CLIENT_SOURCE_PAUSED',
+        },
+        'account-a',
+      ),
+    ).toBe(true);
+    expect(
+      isNimiScopeStale(
+        first.scope,
+        { shellReady: true, scope: second.scope, viewKey: 'account-b' },
+        'account-a',
+      ),
+    ).toBe(true);
+    first.abortController.abort();
+    expect(
+      isNimiScopeStale(
+        first.scope,
+        { scope: first.scope, viewKey: 'account-a' },
+        'account-a',
+      ),
+    ).toBe(true);
+
+    controller.dispose();
+  });
+
+  it('preserves stable Hosted Web webView.viewKey across connection-1 -> transient disconnect -> connection-2 recovery, succeeds PC sync before & after recovery, and clears caches on web-1-1 -> web-2-1 switch', async () => {
+    const mem = createMemoryStorage();
+    const conn1 = createFakeScope('connection-1');
+    const conn2 = createFakeScope('connection-2');
+    const connB = createFakeScope('connection-3');
+    (conn1.scope as { client: unknown }).client = { storage: mem.surface };
+    (conn2.scope as { client: unknown }).client = { storage: mem.surface };
+    (connB.scope as { client: unknown }).client = { storage: mem.surface };
+
+    const fake = createFakeShell(conn1.scope, 'web-1-1');
+    const onClearAuthCaches = vi.fn();
+    const abortSpy = vi.fn();
+
+    const controller = new NimiSessionController({
+      getShell: () => fake.shell,
+      waitForShell: async () => fake.shell,
+      onClearAuthCaches,
+    });
+    controller.registerAbortHandler(abortSpy);
+
+    // Passive init & nimi:ready MUST prefer stable webView.viewKey ('web-1-1'), not 'connection-1'
+    await controller.initPassive();
+    expect(resolveStableViewKey(fake.shell, conn1.scope)).toBe('web-1-1');
+    expect(controller.state.connected).toBe(true);
+    expect(controller.state.viewKey).toBe('web-1-1');
+    expect(controller.state.scope).toBe(conn1.scope);
+
+    fake.dispatch('nimi:ready', { shell: fake.shell, snapshot: fake.shell.snapshot });
+    expect(controller.state.viewKey).toBe('web-1-1');
+    expect(onClearAuthCaches).not.toHaveBeenCalled();
+
+    const sampleBackup = {
+      timestamp: 1766044800000,
+      crossModelVersion: 4.5,
+      data: {
+        task: {
+          ids: ['t1'],
+          entities: { t1: { id: 't1', title: 'Hosted web task', isDone: false } },
+        },
+        project: { ids: ['INBOX_PROJECT'] },
+        tag: { ids: ['TODAY'] },
+      },
+    };
+
+    // Save & check MUST succeed under Hosted Web distinct (connection-1 vs web-1-1)
+    const onSaved = vi.fn();
+    const onChecked = vi.fn();
+    const saveBefore = await executeSaveBackupToNimiPc({
+      requireRuntime: async () => ({ ok: true as const, scope: conn1.scope }),
+      getShell: () => fake.shell,
+      getSessionState: () => controller.state,
+      loadCompleteBackup: async () => sampleBackup,
+      appVersion: '20.3.2',
+      onSaved,
+    });
+    expect(saveBefore.ok).toBe(true);
+    expect(saveBefore.connectionRequired).toBeUndefined();
+    expect(onSaved).toHaveBeenCalledTimes(1);
+
+    const checkBefore = await executeCheckRemoteNimiBackup({
+      requireRuntime: async () => ({ ok: true as const, scope: conn1.scope }),
+      getShell: () => fake.shell,
+      getSessionState: () => controller.state,
+      onChecked,
+    });
+    expect(checkBefore.ok).toBe(true);
+    expect(checkBefore.remoteFound).toBe(true);
+    expect(onChecked).toHaveBeenCalledTimes(1);
+
+    // Transient disconnect on Hosted Web (connection-1 aborted, webView stays web-1-1)
+    conn1.abortController.abort('transient-disconnect');
+    fake.setScope(null);
+    fake.setWebView('web-1-1', null);
+    fake.dispatch('nimi:disconnected', { manual: false, retained: true });
+    fake.dispatch('nimi:scope-change', {
+      scope: null,
+      viewKey: 'web-1-1',
+      retained: true,
+      reason: 'transient-disconnect',
+    });
+    expect(abortSpy).toHaveBeenCalledWith('transient-disconnect');
+    expect(onClearAuthCaches).not.toHaveBeenCalled();
+    expect(controller.state.connected).toBe(false);
+    expect(controller.state.viewKey).toBe('web-1-1');
+
+    // Recovery reconnect with NEW per-connection scope.viewKey ('connection-2') and SAME 'web-1-1'
+    // (also verify omitting detail.viewKey still resolves stable webView.viewKey from shell.snapshot)
+    fake.setScope(conn2.scope);
+    fake.setWebView('web-1-1', conn2.scope);
+    fake.dispatch('nimi:scope-change', {
+      scope: conn2.scope,
+      retained: true,
+      reason: 'connected',
+    });
+    expect(controller.state.connected).toBe(true);
+    expect(controller.state.viewKey).toBe('web-1-1');
+    expect(controller.state.scope).toBe(conn2.scope);
+    expect(onClearAuthCaches).not.toHaveBeenCalled();
+
+    // Explicit nimi:scope-change with detail.viewKey: 'web-1-1' stays stable with zero cache wipes
+    fake.dispatch('nimi:scope-change', {
+      scope: conn2.scope,
+      viewKey: 'web-1-1',
+      retained: true,
+      reason: 'connected',
+    });
+    expect(controller.state.viewKey).toBe('web-1-1');
+    expect(onClearAuthCaches).not.toHaveBeenCalled();
+
+    // Old pre-disconnect connection-1 scope MUST be detected as stale, while connection-2 is valid
+    expect(isNimiScopeStale(conn1.scope, controller.state, 'web-1-1')).toBe(true);
+    expect(isNimiScopeStale(conn2.scope, controller.state, 'web-1-1')).toBe(false);
+
+    // Check, save, and restore MUST succeed after recovery on connection-2 + web-1-1
+    const checkAfter = await executeCheckRemoteNimiBackup({
+      requireRuntime: async () => ({ ok: true as const, scope: conn2.scope }),
+      getShell: () => fake.shell,
+      getSessionState: () => controller.state,
+      onChecked,
+    });
+    expect(checkAfter.ok).toBe(true);
+    expect(checkAfter.remoteFound).toBe(true);
+    expect(onChecked).toHaveBeenCalledTimes(2);
+
+    const saveAfter = await executeSaveBackupToNimiPc({
+      requireRuntime: async () => ({ ok: true as const, scope: conn2.scope }),
+      getShell: () => fake.shell,
+      getSessionState: () => controller.state,
+      loadCompleteBackup: async () => sampleBackup,
+      appVersion: '20.3.2',
+      onSaved,
+    });
+    expect(saveAfter.ok).toBe(true);
+    expect(onSaved).toHaveBeenCalledTimes(2);
+
+    const importSpy = vi.fn(async () => undefined);
+    const onRestored = vi.fn();
+    const restoreAfter = await executeRestoreBackupFromNimiPc({
+      requireRuntime: async () => ({ ok: true as const, scope: conn2.scope }),
+      getShell: () => fake.shell,
+      getSessionState: () => controller.state,
+      importCompleteBackup: importSpy,
+      onRestored,
+    });
+    expect(restoreAfter.ok).toBe(true);
+    expect(restoreAfter.remoteFound).toBe(true);
+    expect(importSpy).toHaveBeenCalledTimes(1);
+    expect(onRestored).toHaveBeenCalledTimes(1);
+
+    // Genuine cross-account switch (web-1-1 -> web-2-1) MUST abort & clear caches AND fail-close stale writes
+    const importStaleSpy = vi.fn(async () => undefined);
+    const staleRestore = await executeRestoreBackupFromNimiPc({
+      requireRuntime: async () => ({ ok: true as const, scope: conn2.scope }),
+      getShell: () => fake.shell,
+      getSessionState: () => {
+        // Simulate cross-account switch completing while remote read was in flight
+        if (controller.state.viewKey === 'web-1-1') {
+          fake.setScope(connB.scope);
+          fake.setWebView('web-2-1', connB.scope);
+          fake.dispatch('nimi:scope-change', {
+            scope: connB.scope,
+            viewKey: 'web-2-1',
+            retained: false,
+            reason: 'connected',
+          });
+        }
+        return controller.state;
+      },
+      importCompleteBackup: importStaleSpy,
+    });
+    expect(staleRestore.ok).toBe(false);
+    expect(staleRestore.connectionRequired).toBe(true);
+    expect(importStaleSpy).not.toHaveBeenCalled();
+    expect(abortSpy).toHaveBeenCalledWith('account-switched');
+    expect(onClearAuthCaches).toHaveBeenCalledTimes(1);
+    expect(controller.state.viewKey).toBe('web-2-1');
+    expect(controller.state.scope).toBe(connB.scope);
+
+    controller.dispose();
+  });
+
+  it('handles un-upgraded <nimi-shell> element where shell.scope is undefined before upgrade', async () => {
+    const target = new EventTarget();
+    const unupgradedShell = {
+      scope: undefined,
+      snapshot: undefined,
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+    } as unknown as NimiShellElement;
+
+    const controller = new NimiSessionController({
+      getShell: () => unupgradedShell,
+      waitForShell: async () => unupgradedShell,
+    });
+
+    const state = await controller.initPassive();
+    expect(state.connected).toBe(false);
+    expect(state.scope).toBeNull();
+    expect(state.viewKey).toBeNull();
 
     controller.dispose();
   });
@@ -559,6 +921,36 @@ describe('Nimi AI Productivity Coach (`coach` slot)', () => {
 
     expect(res.ok).toBe(false);
     expect(res.cancelled).toBe(true);
+    expect(streamCancel).toHaveBeenCalled();
+  });
+
+  it('cancels AI stream cleanly when scope.signal aborts on transient disconnect without erroring', async () => {
+    const scopeAbort = new AbortController();
+    const streamCancel = vi.fn(async () => undefined);
+    const streamTurn = vi.fn(async () => ({
+      cancel: streamCancel,
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'delta' as const, text: '{"subtasks":[{"title":"Draft' };
+        scopeAbort.abort('transient-disconnect');
+        yield { type: 'delta' as const, text: ' spec","estimateMinutes":20}]}' };
+      },
+    }));
+
+    const scope = {
+      viewKey: 'v1',
+      signal: scopeAbort.signal,
+      client: { ai: { text: { streamTurn } } },
+    } as unknown as NimiAppScope;
+
+    const res = await streamCoachTurn({
+      feature: 'AI Task Breakdown',
+      messages: buildTaskBreakdownMessages({ taskTitle: 'Refactor sync queue' }),
+      requireRuntime: async () => ({ ok: true as const, scope }),
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.cancelled).toBe(true);
+    expect(res.errorMessage).toBeUndefined();
     expect(streamCancel).toHaveBeenCalled();
   });
 
