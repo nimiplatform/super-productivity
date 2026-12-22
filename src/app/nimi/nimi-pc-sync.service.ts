@@ -14,10 +14,11 @@ import type { AllModelConfig, AppDataComplete } from '../op-log/model/model-conf
 import type { CompleteBackup } from '../op-log/core/types/sync.types';
 import { getActiveNimiShell, guardNimiAction } from './nimi-env';
 import {
-  executeCheckRemoteNimiBackup,
-  executeRestoreBackupFromNimiPc,
-  executeSaveBackupToNimiPc,
+  checkRemoteNimiBackupWithSessionCache,
   NIMI_JSON_OVERFLOW_BYTES,
+  restoreBackupFromNimiPcWithSessionCache,
+  saveBackupToNimiPcWithSessionCache,
+  type NimiPcSyncSessionCache,
   type NimiSyncActionResult,
 } from './nimi-pc-sync.core';
 import { NimiSessionService } from './nimi-session.service';
@@ -43,6 +44,16 @@ export class NimiPcSyncService {
   private readonly _router = inject(Router);
   private readonly _sessionService = inject(NimiSessionService);
 
+  private readonly _sessionCache: NimiPcSyncSessionCache = {
+    getLastSyncedRemoteSha256: () => this._sessionService.lastSyncedRemoteSha256(),
+    setRemoteBackupChecked: (checked) =>
+      this._sessionService.remoteBackupChecked.set(checked),
+    setRemoteBackupMeta: (meta) => this._sessionService.remoteBackupMeta.set(meta),
+    setLastConfirmedSyncAt: (iso) => this._sessionService.lastConfirmedSyncAt.set(iso),
+    setLastSyncedRemoteSha256: (sha256) =>
+      this._sessionService.lastSyncedRemoteSha256.set(sha256),
+  };
+
   async getLocalWorkspaceStats(): Promise<LocalWorkspaceStats> {
     const [tasks, projects] = await Promise.all([
       firstValueFrom(this._store.select(selectAllTasks)),
@@ -64,7 +75,7 @@ export class NimiPcSyncService {
   async checkRemoteBackup(options?: {
     readonly silent?: boolean;
   }): Promise<NimiSyncActionResult> {
-    return executeCheckRemoteNimiBackup({
+    return checkRemoteNimiBackupWithSessionCache(this._sessionCache, {
       silent: options?.silent,
       requireRuntime: (opts) =>
         guardNimiAction({
@@ -74,10 +85,6 @@ export class NimiPcSyncService {
         }),
       getShell: () => getActiveNimiShell(),
       getSessionState: () => this._sessionService.state(),
-      onChecked: (meta) => {
-        this._sessionService.remoteBackupChecked.set(true);
-        this._sessionService.remoteBackupMeta.set(meta);
-      },
     });
   }
 
@@ -89,10 +96,7 @@ export class NimiPcSyncService {
   async saveToNimiPc(options?: {
     readonly forceOverwrite?: boolean;
   }): Promise<NimiSyncActionResult> {
-    const expectedRemoteSha256 = this._sessionService.remoteBackupChecked()
-      ? (this._sessionService.remoteBackupMeta()?.sha256 ?? null)
-      : null;
-    const result = await executeSaveBackupToNimiPc({
+    const result = await saveBackupToNimiPcWithSessionCache(this._sessionCache, {
       requireRuntime: (opts) =>
         guardNimiAction({
           feature: opts.feature ?? 'Save Backup to Nimi PC',
@@ -108,17 +112,7 @@ export class NimiPcSyncService {
         >,
       appVersion: environment.version,
       overflowThresholdBytes: NIMI_JSON_OVERFLOW_BYTES,
-      expectedRemoteSha256,
       forceOverwrite: options?.forceOverwrite,
-      onConflict: (remoteMeta) => {
-        this._sessionService.remoteBackupChecked.set(true);
-        this._sessionService.remoteBackupMeta.set(remoteMeta);
-      },
-      onSaved: (savedMeta) => {
-        this._sessionService.remoteBackupChecked.set(true);
-        this._sessionService.remoteBackupMeta.set(savedMeta);
-        this._sessionService.lastConfirmedSyncAt.set(savedMeta.savedAt);
-      },
     });
 
     if (result.ok && result.meta) {
@@ -150,7 +144,7 @@ export class NimiPcSyncService {
    * it into Super Productivity's IndexedDB + NgRx store inline (no page reload).
    */
   async restoreFromNimiPc(): Promise<NimiSyncActionResult> {
-    const result = await executeRestoreBackupFromNimiPc({
+    const result = await restoreBackupFromNimiPcWithSessionCache(this._sessionCache, {
       requireRuntime: (opts) =>
         guardNimiAction({
           feature: opts.feature ?? 'Restore Backup from Nimi PC',
@@ -166,15 +160,6 @@ export class NimiPcSyncService {
           true,
         );
         this._localDraftService.deleteAllDrafts();
-      },
-      onEmptyRemote: () => {
-        this._sessionService.remoteBackupChecked.set(true);
-        this._sessionService.remoteBackupMeta.set(null);
-      },
-      onRestored: (meta) => {
-        this._sessionService.remoteBackupChecked.set(true);
-        this._sessionService.remoteBackupMeta.set(meta);
-        this._sessionService.lastConfirmedSyncAt.set(new Date().toISOString());
       },
     });
 

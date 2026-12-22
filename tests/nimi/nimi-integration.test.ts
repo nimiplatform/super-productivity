@@ -22,6 +22,7 @@ import {
 } from '../../src/app/nimi/nimi-ai-coach.core';
 import { isNimiSlotConfigured } from '../../src/app/nimi/nimi-env';
 import {
+  checkRemoteNimiBackupWithSessionCache,
   computePrefixedSha256,
   executeCheckRemoteNimiBackup,
   executeRestoreBackupFromNimiPc,
@@ -32,9 +33,13 @@ import {
   NIMI_BACKUP_JSON_PATH,
   normalizeNimiJsonValue,
   readBackupFromNimiPc,
+  restoreBackupFromNimiPcWithSessionCache,
   saveBackupToNimiPc,
+  saveBackupToNimiPcWithSessionCache,
   summarizeBackupTaskConflicts,
   type NimiPcStorageSurface,
+  type NimiPcSyncSessionCache,
+  type NimiRemoteBackupMeta,
 } from '../../src/app/nimi/nimi-pc-sync.core';
 import {
   isNimiScopeStale,
@@ -1494,6 +1499,256 @@ describe('Nimi PC Storage (`super-productivity/v1/backup.json` + >200 KiB overfl
     expect(onClear).toHaveBeenCalledTimes(1);
 
     c2.dispose();
+    controller.dispose();
+  });
+
+  it('never bypasses conflict gate after Cancel or Check Remote until explicit forceOverwrite or Restore', async () => {
+    const mem = createMemoryStorage();
+    const connA = createFakeScope('connection-1');
+    (connA.scope as { client: unknown }).client = { storage: mem.surface };
+    const fake = createFakeShell(connA.scope, 'web-1-1');
+
+    let remoteBackupChecked = false;
+    let remoteBackupMeta: NimiRemoteBackupMeta | null = null;
+    let lastConfirmedSyncAt: string | null = null;
+    let lastSyncedRemoteSha256: string | null = null;
+
+    const sessionCache: NimiPcSyncSessionCache = {
+      getLastSyncedRemoteSha256: () => lastSyncedRemoteSha256,
+      setRemoteBackupChecked: (checked) => {
+        remoteBackupChecked = checked;
+      },
+      setRemoteBackupMeta: (meta) => {
+        remoteBackupMeta = meta;
+      },
+      setLastConfirmedSyncAt: (iso) => {
+        lastConfirmedSyncAt = iso;
+      },
+      setLastSyncedRemoteSha256: (sha) => {
+        lastSyncedRemoteSha256 = sha;
+      },
+    };
+    const clearCaches = (): void => {
+      remoteBackupChecked = false;
+      remoteBackupMeta = null;
+      lastConfirmedSyncAt = null;
+      lastSyncedRemoteSha256 = null;
+    };
+
+    const controller = new NimiSessionController({
+      getShell: () => fake.shell,
+      waitForShell: async () => fake.shell,
+      onClearAuthCaches: clearCaches,
+    });
+    await controller.initPassive();
+
+    const makeBackup = (title: string, timestamp: number): Record<string, unknown> => ({
+      timestamp,
+      crossModelVersion: 4.5,
+      data: {
+        task: {
+          ids: ['tShared'],
+          entities: {
+            tShared: { id: 'tShared', title, isDone: false },
+          },
+        },
+        project: { ids: ['INBOX_PROJECT'] },
+        tag: { ids: ['TODAY'] },
+      },
+    });
+
+    const baseV1 = makeBackup('Task v1 (Device A)', 1766044800000);
+    const deviceBV2 = makeBackup('Task v2 (Device B)', 1766044900000);
+    const deviceALocal = makeBackup('Task v2-local (Device A)', 1766044950000);
+    const deviceBV3 = makeBackup('Task v3 (Device B)', 1766045000000);
+    const deviceALocalAfterRestore = makeBackup('Task v4 (Device A)', 1766045100000);
+
+    const runtimeDeps = {
+      requireRuntime: async () => ({ ok: true as const, scope: connA.scope }),
+      getShell: () => fake.shell,
+      getSessionState: () => controller.state,
+    };
+
+    // 1. Device A saves v1 cleanly when remote is empty -> records lastSyncedRemoteSha256 = v1Sha
+    const save1 = await saveBackupToNimiPcWithSessionCache(sessionCache, {
+      ...runtimeDeps,
+      loadCompleteBackup: async () => baseV1,
+    });
+    expect(save1.ok).toBe(true);
+    const v1Sha = save1.meta!.sha256;
+    expect(lastSyncedRemoteSha256).toBe(v1Sha);
+    expect(lastConfirmedSyncAt).toBe(save1.meta!.savedAt);
+
+    // 2. Device B writes newer backup v2 to Nimi PC
+    const bMeta = await saveBackupToNimiPc(mem.surface, deviceBV2);
+    expect(bMeta.sha256).not.toBe(v1Sha);
+
+    // 3. Device A clicks Save -> Conflict detected! remoteBackupMeta updates for UI,
+    //    but lastSyncedRemoteSha256 MUST stay at v1Sha (NOT overwritten by bMeta.sha256).
+    const firstConflict = await saveBackupToNimiPcWithSessionCache(sessionCache, {
+      ...runtimeDeps,
+      loadCompleteBackup: async () => deviceALocal,
+    });
+    expect(firstConflict.ok).toBe(false);
+    expect(firstConflict.conflict).toBe(true);
+    expect(remoteBackupChecked).toBe(true);
+    expect(remoteBackupMeta?.sha256).toBe(bMeta.sha256);
+    expect(lastSyncedRemoteSha256).toBe(v1Sha);
+
+    // 4. User clicks Cancel, then clicks Save AGAIN -> Conflict MUST STILL be detected!
+    const afterCancelConflict = await saveBackupToNimiPcWithSessionCache(sessionCache, {
+      ...runtimeDeps,
+      loadCompleteBackup: async () => deviceALocal,
+    });
+    expect(afterCancelConflict.ok).toBe(false);
+    expect(afterCancelConflict.conflict).toBe(true);
+    expect(lastSyncedRemoteSha256).toBe(v1Sha);
+
+    // 5. User clicks Check Remote, then clicks Save -> Conflict MUST STILL be detected!
+    const checked = await checkRemoteNimiBackupWithSessionCache(
+      sessionCache,
+      runtimeDeps,
+    );
+    expect(checked.ok).toBe(true);
+    expect(checked.remoteFound).toBe(true);
+    expect(remoteBackupMeta?.sha256).toBe(bMeta.sha256);
+    expect(lastSyncedRemoteSha256).toBe(v1Sha);
+
+    const afterCheckConflict = await saveBackupToNimiPcWithSessionCache(sessionCache, {
+      ...runtimeDeps,
+      loadCompleteBackup: async () => deviceALocal,
+    });
+    expect(afterCheckConflict.ok).toBe(false);
+    expect(afterCheckConflict.conflict).toBe(true);
+
+    // Device B's remote backup MUST still be completely untouched
+    const stillDeviceB = await readBackupFromNimiPc(mem.surface);
+    expect(stillDeviceB.found).toBe(true);
+    if (stillDeviceB.found) {
+      expect(stillDeviceB.meta.sha256).toBe(bMeta.sha256);
+    }
+
+    // 6. Fresh session (never synced/restored -> lastSyncedRemoteSha256 === null) that runs
+    //    Check Remote first MUST STILL trigger conflict against existing remote backup!
+    clearCaches();
+    expect(lastSyncedRemoteSha256).toBeNull();
+    await checkRemoteNimiBackupWithSessionCache(sessionCache, runtimeDeps);
+    expect(remoteBackupChecked).toBe(true);
+    expect(remoteBackupMeta?.sha256).toBe(bMeta.sha256);
+    expect(lastSyncedRemoteSha256).toBeNull();
+
+    const freshSessionConflict = await saveBackupToNimiPcWithSessionCache(sessionCache, {
+      ...runtimeDeps,
+      loadCompleteBackup: async () => deviceALocal,
+    });
+    expect(freshSessionConflict.ok).toBe(false);
+    expect(freshSessionConflict.conflict).toBe(true);
+
+    // 7. User explicitly confirms overwrite (forceOverwrite: true) -> preserves Device B conflict copy
+    //    and advances lastSyncedRemoteSha256 to Device A's saved SHA.
+    const forced = await saveBackupToNimiPcWithSessionCache(sessionCache, {
+      ...runtimeDeps,
+      loadCompleteBackup: async () => deviceALocal,
+      forceOverwrite: true,
+    });
+    expect(forced.ok).toBe(true);
+    expect(forced.conflictCopyPath?.startsWith(NIMI_BACKUP_CONFLICT_PREFIX)).toBe(true);
+    expect(mem.assets.has(forced.conflictCopyPath!)).toBe(true);
+    expect(lastSyncedRemoteSha256).toBe(forced.meta!.sha256);
+
+    // 8. Device B writes v3 -> Device A restores v3 -> lastSyncedRemoteSha256 updates to v3Sha ->
+    //    subsequent Save from Device A succeeds cleanly without false conflict.
+    const bV3Meta = await saveBackupToNimiPc(mem.surface, deviceBV3);
+    const importSpy = vi.fn(async () => undefined);
+    const restored = await restoreBackupFromNimiPcWithSessionCache(sessionCache, {
+      ...runtimeDeps,
+      importCompleteBackup: importSpy,
+    });
+    expect(restored.ok).toBe(true);
+    expect(importSpy).toHaveBeenCalledTimes(1);
+    expect(lastSyncedRemoteSha256).toBe(bV3Meta.sha256);
+
+    const saveAfterRestore = await saveBackupToNimiPcWithSessionCache(sessionCache, {
+      ...runtimeDeps,
+      loadCompleteBackup: async () => deviceALocalAfterRestore,
+    });
+    expect(saveAfterRestore.ok).toBe(true);
+    expect(saveAfterRestore.conflict).toBeUndefined();
+    expect(lastSyncedRemoteSha256).toBe(saveAfterRestore.meta!.sha256);
+
+    // 9. Explicit sign-out clears lastSyncedRemoteSha256 via clearAuthenticatedCaches
+    fake.setScope(null);
+    fake.dispatch('nimi:scope-change', {
+      scope: null,
+      viewKey: null,
+      retained: false,
+      reason: 'signed-out',
+    });
+    expect(lastSyncedRemoteSha256).toBeNull();
+    expect(remoteBackupMeta).toBeNull();
+    expect(remoteBackupChecked).toBe(false);
+
+    controller.dispose();
+  });
+
+  it('never falls back to ephemeral scope.viewKey when snapshot.view is null, revoked, or superseded, and aborts sync I/O fail-closed', async () => {
+    const mem = createMemoryStorage();
+    const staleConn = createFakeScope('connection-stale-1');
+    const activeConn = createFakeScope('connection-active-2');
+    (staleConn.scope as { client: unknown }).client = { storage: mem.surface };
+    (activeConn.scope as { client: unknown }).client = { storage: mem.surface };
+
+    const readJsonSpy = vi.spyOn(mem.surface, 'readJson');
+
+    // 1. Null shell -> returns null (never ephemeral scope.viewKey)
+    expect(resolveStableViewKey(null, staleConn.scope)).toBeNull();
+    expect(resolveStableViewKey(undefined, staleConn.scope)).toBeNull();
+
+    // 2. snapshot.view is null (revoked: false) -> returns null
+    const nullViewShell = createFakeShell(null, null, false);
+    expect(resolveStableViewKey(nullViewShell.shell, staleConn.scope)).toBeNull();
+
+    // 3. snapshot.revoked === true -> returns null
+    const revokedShell = createFakeShell(staleConn.scope, 'web-1-1', true);
+    expect(resolveStableViewKey(revokedShell.shell, staleConn.scope)).toBeNull();
+
+    // 4. snapshot.view is superseded (snapshot.view.scope !== staleConn.scope, revoked: false) -> returns null
+    const activeShell = createFakeShell(activeConn.scope, 'web-1-1', false);
+    expect(resolveStableViewKey(activeShell.shell, activeConn.scope)).toBe('web-1-1');
+    expect(resolveStableViewKey(activeShell.shell, staleConn.scope)).toBeNull();
+
+    // 5. All three sync operations abort fail-closed with ZERO storage I/O for a superseded scope
+    const controller = new NimiSessionController({
+      getShell: () => activeShell.shell,
+      waitForShell: async () => activeShell.shell,
+    });
+    await controller.initPassive();
+
+    const staleCheck = await executeCheckRemoteNimiBackup({
+      requireRuntime: async () => ({ ok: true as const, scope: staleConn.scope }),
+      getShell: () => activeShell.shell,
+      getSessionState: () => controller.state,
+    });
+    const staleSave = await executeSaveBackupToNimiPc({
+      requireRuntime: async () => ({ ok: true as const, scope: staleConn.scope }),
+      getShell: () => activeShell.shell,
+      getSessionState: () => controller.state,
+      loadCompleteBackup: async () => ({ data: {} }),
+    });
+    const staleRestore = await executeRestoreBackupFromNimiPc({
+      requireRuntime: async () => ({ ok: true as const, scope: staleConn.scope }),
+      getShell: () => activeShell.shell,
+      getSessionState: () => controller.state,
+      importCompleteBackup: async () => undefined,
+    });
+
+    expect(staleCheck).toEqual({ ok: false, connectionRequired: true });
+    expect(staleSave).toEqual({ ok: false, connectionRequired: true });
+    expect(staleRestore).toEqual({ ok: false, connectionRequired: true });
+    expect(readJsonSpy).not.toHaveBeenCalled();
+    expect(mem.writeJsonSpy).not.toHaveBeenCalled();
+    expect(mem.assetWriteSpy).not.toHaveBeenCalled();
+
     controller.dispose();
   });
 

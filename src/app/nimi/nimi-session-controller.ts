@@ -57,15 +57,27 @@ export const shouldClearNimiAuthCachesOnScopeClear = (
  *
  * On Hosted Web, `scope.viewKey` is per-connection (`connection-1` -> `connection-2`
  * across reconnects), while `detail.viewKey` and `shell.snapshot.view.viewKey`
- * carry the stable view key (`web-1-1`). Always prefer the stable view key so
- * transient disconnects and recoveries never falsely trigger account-switch resets.
+ * carry the stable view key (`web-1-1`). Never fall back to ephemeral `scope.viewKey`:
+ * if `snapshot.view` is `null`, revoked, or holds a superseded scope, fail closed
+ * with `null`.
  */
 export const resolveStableViewKey = (
   shell: Pick<NimiShellElement, 'snapshot'> | null | undefined,
   scope: Pick<NimiAppScope, 'viewKey'> | null | undefined,
   explicitViewKey?: string | null,
-): string | null =>
-  explicitViewKey ?? shell?.snapshot?.view?.viewKey ?? scope?.viewKey ?? null;
+): string | null => {
+  if (explicitViewKey != null) {
+    return explicitViewKey;
+  }
+  const snapshot = shell?.snapshot;
+  if (!snapshot || snapshot.revoked || !snapshot.view) {
+    return null;
+  }
+  if (scope != null && snapshot.view.scope !== scope) {
+    return null;
+  }
+  return snapshot.view.viewKey ?? null;
+};
 
 export interface NimiScopeStalenessState {
   readonly shellReady?: boolean;

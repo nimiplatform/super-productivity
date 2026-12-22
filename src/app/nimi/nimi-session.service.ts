@@ -21,6 +21,7 @@ export class NimiSessionService {
   readonly remoteBackupMeta = signal<NimiRemoteBackupMeta | null>(null);
   readonly remoteBackupChecked = signal<boolean>(false);
   readonly lastConfirmedSyncAt = signal<string | null>(null);
+  readonly lastSyncedRemoteSha256 = signal<string | null>(null);
 
   private readonly _controller: NimiSessionController;
 
@@ -51,5 +52,6 @@ export class NimiSessionService {
     this.remoteBackupMeta.set(null);
     this.remoteBackupChecked.set(false);
     this.lastConfirmedSyncAt.set(null);
+    this.lastSyncedRemoteSha256.set(null);
   }
 }

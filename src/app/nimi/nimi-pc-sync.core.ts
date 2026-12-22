@@ -502,6 +502,9 @@ export const executeCheckRemoteNimiBackup = async (
   }
 
   const capturedViewKey = resolveStableViewKey(deps.getShell(), guard.scope);
+  if (capturedViewKey === null) {
+    return { ok: false, connectionRequired: true };
+  }
   try {
     const inspected = await inspectRemoteNimiBackup(guard.scope.client.storage);
     if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
@@ -548,6 +551,9 @@ export const executeSaveBackupToNimiPc = async (
   }
 
   const capturedViewKey = resolveStableViewKey(deps.getShell(), guard.scope);
+  if (capturedViewKey === null) {
+    return { ok: false, connectionRequired: true };
+  }
   try {
     deps.flushTimer?.();
     const completeBackup = await deps.loadCompleteBackup();
@@ -655,6 +661,9 @@ export const executeRestoreBackupFromNimiPc = async (
   }
 
   const capturedViewKey = resolveStableViewKey(deps.getShell(), guard.scope);
+  if (capturedViewKey === null) {
+    return { ok: false, connectionRequired: true };
+  }
   try {
     const remote = await readBackupFromNimiPc(guard.scope.client.storage);
     if (isNimiScopeStale(guard.scope, deps.getSessionState(), capturedViewKey)) {
@@ -685,3 +694,79 @@ export const executeRestoreBackupFromNimiPc = async (
     return { ok: false, message: msg };
   }
 };
+
+/**
+ * Session-scoped metadata cache contract shared by `NimiPcSyncService` and unit tests.
+ *
+ * `remoteBackupMeta` reflects the latest inspected remote metadata for UI display,
+ * while `lastSyncedRemoteSha256` tracks ONLY the SHA-256 of the backup this session
+ * explicitly saved or restored — NEVER overwritten on `checkRemoteBackup` or
+ * `onConflict`, so cancelling a conflict or checking remote can never bypass the
+ * cross-device conflict gate.
+ */
+export interface NimiPcSyncSessionCache {
+  readonly getLastSyncedRemoteSha256: () => string | null;
+  readonly setRemoteBackupChecked: (checked: boolean) => void;
+  readonly setRemoteBackupMeta: (meta: NimiRemoteBackupMeta | null) => void;
+  readonly setLastConfirmedSyncAt: (iso: string | null) => void;
+  readonly setLastSyncedRemoteSha256: (sha256: string | null) => void;
+}
+
+export const checkRemoteNimiBackupWithSessionCache = async (
+  cache: NimiPcSyncSessionCache,
+  deps: NimiPcSyncRuntimeDeps & {
+    readonly silent?: boolean;
+  },
+): Promise<NimiSyncActionResult> =>
+  executeCheckRemoteNimiBackup({
+    ...deps,
+    onChecked: (meta) => {
+      cache.setRemoteBackupChecked(true);
+      cache.setRemoteBackupMeta(meta);
+    },
+  });
+
+export const saveBackupToNimiPcWithSessionCache = async (
+  cache: NimiPcSyncSessionCache,
+  deps: NimiPcSyncRuntimeDeps & {
+    readonly flushTimer?: () => void;
+    readonly loadCompleteBackup: () => Promise<Record<string, unknown>>;
+    readonly appVersion?: string;
+    readonly overflowThresholdBytes?: number;
+    readonly forceOverwrite?: boolean;
+  },
+): Promise<NimiSyncActionResult> =>
+  executeSaveBackupToNimiPc({
+    ...deps,
+    expectedRemoteSha256: cache.getLastSyncedRemoteSha256(),
+    onConflict: (remoteMeta) => {
+      cache.setRemoteBackupChecked(true);
+      cache.setRemoteBackupMeta(remoteMeta);
+    },
+    onSaved: (savedMeta) => {
+      cache.setRemoteBackupChecked(true);
+      cache.setRemoteBackupMeta(savedMeta);
+      cache.setLastConfirmedSyncAt(savedMeta.savedAt);
+      cache.setLastSyncedRemoteSha256(savedMeta.sha256);
+    },
+  });
+
+export const restoreBackupFromNimiPcWithSessionCache = async (
+  cache: NimiPcSyncSessionCache,
+  deps: NimiPcSyncRuntimeDeps & {
+    readonly importCompleteBackup: (backup: Record<string, unknown>) => Promise<void>;
+  },
+): Promise<NimiSyncActionResult> =>
+  executeRestoreBackupFromNimiPc({
+    ...deps,
+    onEmptyRemote: () => {
+      cache.setRemoteBackupChecked(true);
+      cache.setRemoteBackupMeta(null);
+    },
+    onRestored: (meta) => {
+      cache.setRemoteBackupChecked(true);
+      cache.setRemoteBackupMeta(meta);
+      cache.setLastConfirmedSyncAt(new Date().toISOString());
+      cache.setLastSyncedRemoteSha256(meta.sha256);
+    },
+  });
