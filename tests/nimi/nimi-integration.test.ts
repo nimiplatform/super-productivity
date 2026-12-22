@@ -43,24 +43,24 @@ import {
 
 const createFakeShell = (
   initialScope: NimiAppScope | null = null,
-  initialWebViewKey: string | null = null,
+  initialViewKey: string | null = initialScope?.viewKey ?? null,
+  revoked = false,
 ): {
   shell: NimiShellElement;
   setScope: (scope: NimiAppScope | null) => void;
-  setWebView: (viewKey: string | null, scope?: NimiAppScope | null) => void;
+  setView: (viewKey: string | null, scope?: NimiAppScope | null) => void;
   setSlotState: (slotId: string, state: NimiShellSlotState | null) => void;
   dispatch: (name: string, detail?: unknown) => void;
   openCenter: ReturnType<typeof vi.fn>;
   requireRuntime: ReturnType<typeof vi.fn>;
 } => {
   const target = new EventTarget();
+  const identitySignal = new AbortController().signal;
   let currentScope = initialScope;
-  let currentWebView: {
+  let currentView: {
     readonly viewKey: string;
     readonly scope: NimiAppScope | null;
-  } | null = initialWebViewKey
-    ? { viewKey: initialWebViewKey, scope: initialScope }
-    : null;
+  } | null = initialViewKey ? { viewKey: initialViewKey, scope: initialScope } : null;
   const slots = new Map<string, NimiShellSlotState>();
   const openCenter = vi.fn();
   const requireRuntime = vi.fn();
@@ -71,12 +71,12 @@ const createFakeShell = (
     },
     get snapshot() {
       return {
-        identity: currentScope
+        identity: currentView
           ? {
               status: 'signed-in' as const,
               user: null,
-              viewKey: currentWebView?.viewKey ?? currentScope.viewKey,
-              signal: currentScope.signal,
+              viewKey: 'identity-1',
+              signal: identitySignal,
             }
           : { status: 'signed-out' as const },
         runtime: currentScope
@@ -84,8 +84,8 @@ const createFakeShell = (
           : { status: 'disconnected' as const },
         busy: 'none' as const,
         issue: null,
-        pendingRevocation: false,
-        webView: currentWebView,
+        revoked,
+        view: currentView,
       };
     },
     getSlotState: (slotId: string) => slots.get(slotId) ?? null,
@@ -100,9 +100,10 @@ const createFakeShell = (
     shell,
     setScope: (scope) => {
       currentScope = scope;
+      currentView = scope ? { viewKey: scope.viewKey, scope } : null;
     },
-    setWebView: (viewKey, scope = currentScope) => {
-      currentWebView = viewKey ? { viewKey, scope } : null;
+    setView: (viewKey, scope = currentScope) => {
+      currentView = viewKey ? { viewKey, scope } : null;
     },
     setSlotState: (slotId, state) => {
       if (state === null) {
@@ -285,6 +286,38 @@ describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
     controller.dispose();
   });
 
+  it('handles revoked access before attach and on state-change while preserving a signed-in account without a view', async () => {
+    const fake = createFakeShell(null, null, true);
+    const onClearAuthCaches = vi.fn();
+    const controller = new NimiSessionController({
+      getShell: () => fake.shell,
+      waitForShell: async () => null,
+      onClearAuthCaches,
+    });
+    await controller.initPassive();
+    expect(controller.state.revokedReason).toBe('revoked');
+    expect(controller.state.shellReady).toBe(true);
+    expect(onClearAuthCaches).toHaveBeenCalledTimes(1);
+
+    const connected = createFakeShell(createFakeScope('connection-1').scope, 'web-1');
+    fake.dispatch('nimi:state-change', { snapshot: connected.shell.snapshot });
+    expect(controller.state.viewKey).toBe('web-1');
+    expect(controller.state.revokedReason).toBeNull();
+    const disconnected = {
+      ...connected.shell.snapshot,
+      view: null,
+      runtime: { status: 'disconnected' },
+    };
+    fake.dispatch('nimi:state-change', { snapshot: disconnected });
+    expect(controller.state.connected).toBe(false);
+    expect(controller.state.scope).toBeNull();
+    expect(onClearAuthCaches).toHaveBeenCalledTimes(1);
+    fake.dispatch('nimi:state-change', { snapshot: { ...disconnected, revoked: true } });
+    expect(controller.state.revokedReason).toBe('revoked');
+    expect(onClearAuthCaches).toHaveBeenCalledTimes(2);
+    controller.dispose();
+  });
+
   it('preserves user state and cached metadata on transient disconnect while aborting active streams', async () => {
     const first = createFakeScope('account-a');
     const fake = createFakeShell(first.scope);
@@ -440,8 +473,8 @@ describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
         runtime: { status: 'disconnected', reason: 'signed-out' },
         busy: 'none',
         issue: null,
-        pendingRevocation: false,
-        webView: null,
+        revoked: false,
+        view: null,
       },
     });
     expect(controller.state.revokedReason).toBeNull();
@@ -501,7 +534,7 @@ describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
     controller.dispose();
   });
 
-  it('preserves stable Hosted Web webView.viewKey across connection-1 -> transient disconnect -> connection-2 recovery, succeeds PC sync before & after recovery, and clears caches on web-1-1 -> web-2-1 switch', async () => {
+  it('preserves stable Hosted Web view.viewKey across connection-1 -> transient disconnect -> connection-2 recovery, succeeds PC sync before & after recovery, and clears caches on web-1-1 -> web-2-1 switch', async () => {
     const mem = createMemoryStorage();
     const conn1 = createFakeScope('connection-1');
     const conn2 = createFakeScope('connection-2');
@@ -521,7 +554,7 @@ describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
     });
     controller.registerAbortHandler(abortSpy);
 
-    // Passive init & nimi:ready MUST prefer stable webView.viewKey ('web-1-1'), not 'connection-1'
+    // Passive init & nimi:ready MUST prefer stable view.viewKey ('web-1-1'), not 'connection-1'
     await controller.initPassive();
     expect(resolveStableViewKey(fake.shell, conn1.scope)).toBe('web-1-1');
     expect(controller.state.connected).toBe(true);
@@ -570,10 +603,10 @@ describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
     expect(checkBefore.remoteFound).toBe(true);
     expect(onChecked).toHaveBeenCalledTimes(1);
 
-    // Transient disconnect on Hosted Web (connection-1 aborted, webView stays web-1-1)
+    // Transient disconnect on Hosted Web (connection-1 aborted, view stays web-1-1)
     conn1.abortController.abort('transient-disconnect');
     fake.setScope(null);
-    fake.setWebView('web-1-1', null);
+    fake.setView('web-1-1', null);
     fake.dispatch('nimi:disconnected', { manual: false, retained: true });
     fake.dispatch('nimi:scope-change', {
       scope: null,
@@ -587,9 +620,9 @@ describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
     expect(controller.state.viewKey).toBe('web-1-1');
 
     // Recovery reconnect with NEW per-connection scope.viewKey ('connection-2') and SAME 'web-1-1'
-    // (also verify omitting detail.viewKey still resolves stable webView.viewKey from shell.snapshot)
+    // (also verify omitting detail.viewKey still resolves stable view.viewKey from shell.snapshot)
     fake.setScope(conn2.scope);
-    fake.setWebView('web-1-1', conn2.scope);
+    fake.setView('web-1-1', conn2.scope);
     fake.dispatch('nimi:scope-change', {
       scope: conn2.scope,
       retained: true,
@@ -659,7 +692,7 @@ describe('Nimi Guest-Preview Passive Startup & Account Isolation', () => {
         // Simulate cross-account switch completing while remote read was in flight
         if (controller.state.viewKey === 'web-1-1') {
           fake.setScope(connB.scope);
-          fake.setWebView('web-2-1', connB.scope);
+          fake.setView('web-2-1', connB.scope);
           fake.dispatch('nimi:scope-change', {
             scope: connB.scope,
             viewKey: 'web-2-1',

@@ -232,8 +232,8 @@
     "hash-wasm": "^4.12.0",
     "https-proxy-agent": "^7.0.0",
     "uuidv7": "^1.2.1",
-    "@nimiplatform/sdk": "^0.27.0",
-    "@nimiplatform/app-shell": "^0.27.0"
+    "@nimiplatform/sdk": "^0.27.1",
+    "@nimiplatform/app-shell": "^0.28.0"
   },
   "devDependencies": {
     "@angular-devkit/build-angular": "^22.3.0",
@@ -359,7 +359,7 @@
     "typia": "^12.0.2",
     "vitest": "^5.1.2",
     "zone.js": "^0.16.3",
-    "@nimiplatform/app-tools": "^0.18.0",
+    "@nimiplatform/app-tools": "^0.18.1",
     "@nimiplatform/nimi-coding": "^0.7.1"
   },
   "overrides": {
