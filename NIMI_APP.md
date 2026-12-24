@@ -31,4 +31,4 @@ AI requests run only when you trigger them. If Nimi is disconnected or the `coac
 ## Help & Source
 
 - Upstream project: https://github.com/super-productivity/super-productivity
-- Nimi adaptation issues and support: https://github.com/nimiplatform/super-productivity/issues
+- Nimi adaptation issues and support: [Nimi Issues](https://github.com/nimiplatform/nimi/issues)

@@ -31,4 +31,4 @@ AI 仅在您主动触发时调用；若未连接 Nimi 或未配置 `coach` 模�
 ## 帮助与源码
 
 - 上游项目地址：https://github.com/super-productivity/super-productivity
-- 问题反馈与支持：https://github.com/nimiplatform/super-productivity/issues
+- 问题反馈与支持：[Nimi Issues](https://github.com/nimiplatform/nimi/issues)
